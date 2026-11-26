@@ -30,10 +30,8 @@ const money = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
 export function stepFor(kind, doc) {
   if (Number(doc.docstatus) !== 1) return "";
   if (kind === "Quotation") return "Quotation Shared";
-  const total = Number(doc.grand_total) || 0, owed = Number(doc.outstanding_amount);
-  if (/^paid$/i.test(doc.status) || (total > 0 && owed <= 0)) return "Won";
-  if (total > 0 && owed < total) return "Advance Received";
-  return "";
+  // a submitted sales invoice means the customer bought: the lead is won, paid or not (a credit note is not a sale)
+  return (Number(doc.grand_total) || 0) > 0 && !/return|credit note/i.test(doc.status || "") ? "Won" : "";
 }
 
 export function createErpnext({ db, all, get, put, log, keyPath, checkUrl = publicHttps, fetchImpl = (...a) => globalThis.fetch(...a), now = () => Date.now(), report = () => {} }) {
@@ -157,11 +155,21 @@ export function createErpnext({ db, all, get, put, log, keyPath, checkUrl = publ
       noted++;
     }
     const step = s.autoStage ? stepFor(kind, doc) : "";
+    // the deal value is what this customer was billed: every submitted invoice for the number, cancelled ones left out
+    if (s.autoStage && kind === "Sales Invoice") {
+      const billed = Math.round(db.prepare("SELECT body FROM erp_docs WHERE kind='Sales Invoice' AND phone=?").all(phone).map((r) => JSON.parse(r.body))
+        .filter((d) => stepFor("Sales Invoice", d) === "Won").reduce((a, d) => a + (Number(d.grand_total) || 0), 0));
+      const fresh = get("leads", lead.id);
+      if (billed > 0 && Number(fresh.value || 0) !== billed) {
+        put("leads", { ...fresh, value: billed, updatedAt: new Date(now()).toISOString() });
+        log(lead.id, "System", `Deal value set to ${money(billed)} from ERPNext billing (was ${money(fresh.value)})`);
+      }
+    }
     if (step && (STEP_RANK[step] || 0) > (STEP_RANK[lead.deal] || 0)) {
       const p = PIPELINE.find((x) => x.name === step);
       const fresh = get("leads", lead.id);
       put("leads", { ...fresh, deal: step, stage: p.stage, disposition: p.disposition, updatedAt: new Date(now()).toISOString() });
-      log(lead.id, "System", `Pipeline step changed: ${fresh.deal || "none"} → ${step} · reason: ${kind === "Quotation" ? `ERPNext quotation ${doc.name}` : "payment recorded in ERPNext"}`);
+      log(lead.id, "System", `Pipeline step changed: ${fresh.deal || "none"} → ${step} · reason: ${kind === "Quotation" ? `ERPNext quotation ${doc.name}` : "billed in ERPNext"}`);
       moved++;
     }
     return { moved, noted };

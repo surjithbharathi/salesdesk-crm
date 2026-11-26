@@ -76,11 +76,18 @@ test("the first read only takes stock; later quotations and invoices note the le
   assert.equal(notes.some((n) => /I-1|Invoice/.test(n.text)), false, "invoices are not written on the shared timeline");
   erp["Sales Invoice"].push({ name: "I-2", customer: "Durga", contact_mobile: "8639967636", grand_total: 224200, outstanding_amount: 100000, status: "Partly Paid", docstatus: 1, modified: "2026-11-12 11:00:00" });
   await api.sync();
-  assert.equal(get("leads", "L1").deal, "Advance Received");
-  assert.ok(notes.some((n) => n.leadId === "L1" && /→ Advance Received · reason: payment recorded in ERPNext$/.test(n.text)), "a move by payment names no invoice or amount");
+  assert.equal(get("leads", "L1").deal, "Won", "an invoice wins the lead, paid or not");
+  assert.equal(get("leads", "L1").stage, "Closed");
+  assert.equal(get("leads", "L1").value, 224200, "the deal value is what was billed");
+  assert.ok(notes.some((n) => n.leadId === "L1" && /→ Won · reason: billed in ERPNext$/.test(n.text)), "the move names no invoice or amount");
+  assert.equal(get("leads", "L2").value, 1000, "a lead already won still takes the billed value");
+  erp["Sales Invoice"].push({ name: "I-3", customer: "Durga", contact_mobile: "8639967636", grand_total: 50000, outstanding_amount: 50000, status: "Unpaid", docstatus: 1, modified: "2026-11-12 12:00:00" });
+  erp["Sales Invoice"].push({ name: "I-4", customer: "Durga", contact_mobile: "8639967636", grand_total: 9999, outstanding_amount: 9999, status: "Cancelled", docstatus: 2, modified: "2026-11-12 12:30:00" });
+  await api.sync();
+  assert.equal(get("leads", "L1").value, 274200, "a second invoice adds to the value; a cancelled one does not");
   const view = api.forLead("L1");
   assert.deepEqual(view.quotations.map((q) => q.name).sort(), ["Q-1", "Q-OLD"]);
-  assert.equal(view.totals.outstanding, 100000);
+  assert.equal(view.totals.outstanding, 150000, "I-2 and I-3 still owed; the cancelled I-4 is not");
   assert.equal(view.totals.quoted, 224300);
   const caller = api.forLead("L1", { seeInvoices: false });
   assert.equal(caller.invoices, null, "callers see no invoices");
@@ -91,8 +98,10 @@ test("the first read only takes stock; later quotations and invoices note the le
 test("pipeline steps from documents", () => {
   assert.equal(stepFor("Quotation", { docstatus: 0 }), "");
   assert.equal(stepFor("Quotation", { docstatus: 1 }), "Quotation Shared");
-  assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: 10, outstanding_amount: 10, status: "Unpaid" }), "");
-  assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: 10, outstanding_amount: 4, status: "Partly Paid" }), "Advance Received");
+  assert.equal(stepFor("Sales Invoice", { docstatus: 0, grand_total: 10, outstanding_amount: 10, status: "Draft" }), "", "a draft invoice is not a sale yet");
+  assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: 10, outstanding_amount: 10, status: "Unpaid" }), "Won");
+  assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: 10, outstanding_amount: 4, status: "Partly Paid" }), "Won");
+  assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: -10, outstanding_amount: 0, status: "Return" }), "", "a credit note is not a sale");
   assert.equal(stepFor("Sales Invoice", { docstatus: 1, grand_total: 10, outstanding_amount: 0, status: "Paid" }), "Won");
 });
 
