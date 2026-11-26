@@ -38,7 +38,7 @@ export default function Erpnext() {
           <label>API key<input className="field-input" placeholder={d.hasKey ? "Saved; type a new one to replace it" : ""} value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" /></label>
           <label>API secret<input className="field-input" type="password" placeholder={d.hasKey ? "Saved; type a new one to replace it" : ""} value={form.apiSecret} onChange={(e) => set({ apiSecret: e.target.value })} autoComplete="new-password" /></label>
         </div>
-        <label className="check"><input type="checkbox" checked={form.autoStage} onChange={(e) => set({ autoStage: e.target.checked })} /> <span>Move leads forward: a submitted quotation → Quotation Shared, a submitted invoice → Won, with the deal value set to what was billed. Never moves a lead back.</span></label>
+        <label className="check"><input type="checkbox" checked={form.autoStage} onChange={(e) => set({ autoStage: e.target.checked })} /> <span>Move leads forward: a submitted quotation → Quotation Shared. Never moves a lead back. A submitted invoice always marks the lead Won, with the deal value set to what was billed.</span></label>
         <div className="newlead-actions">
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => save(d.enabled ? undefined : true)}>{d.enabled ? "Save" : "Save and turn on"}</button>
           <button type="button" className="btn" disabled={busy || !d.hasKey} onClick={() => run(() => crmSend("POST", "erpnext/test", {}), (r) => `Connected as ${r.user}`)}>Test connection</button>

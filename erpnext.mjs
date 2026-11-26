@@ -154,9 +154,10 @@ export function createErpnext({ db, all, get, put, log, keyPath, checkUrl = publ
       log(lead.id, "System", `ERPNext ${def.label} ${doc.name} · ${money(doc.grand_total)} · ${what}${kind === "Sales Invoice" && Number(doc.outstanding_amount) > 0 && Number(doc.docstatus) === 1 ? ` · ${money(doc.outstanding_amount)} due` : ""}`, { erp: { kind, name: doc.name } });
       noted++;
     }
-    const step = s.autoStage ? stepFor(kind, doc) : "";
+    // an invoice always wins the lead; the quotation step follows the "Move leads forward" setting
+    const step = kind === "Sales Invoice" || s.autoStage ? stepFor(kind, doc) : "";
     // the deal value is what this customer was billed: every submitted invoice for the number, cancelled ones left out
-    if (s.autoStage && kind === "Sales Invoice") {
+    if (kind === "Sales Invoice") {
       const billed = Math.round(db.prepare("SELECT body FROM erp_docs WHERE kind='Sales Invoice' AND phone=?").all(phone).map((r) => JSON.parse(r.body))
         .filter((d) => stepFor("Sales Invoice", d) === "Won").reduce((a, d) => a + (Number(d.grand_total) || 0), 0));
       const fresh = get("leads", lead.id);

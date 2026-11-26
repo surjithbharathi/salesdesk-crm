@@ -95,6 +95,19 @@ test("the first read only takes stock; later quotations and invoices note the le
   assert.equal(caller.quotations.length, 2, "but they see the quotations");
 });
 
+test("with Move leads forward off, a quotation moves nobody but an invoice still wins the lead", async (t) => {
+  const { api, erp, get } = world(t);
+  await api.save({ baseUrl: "https://erp.example", apiKey: "k1", apiSecret: "s1", enabled: true, autoStage: false });
+  await api.sync();
+  erp.Quotation.push({ name: "Q-9", party_name: "Durga", contact_mobile: "8639967636", grand_total: 5000, status: "Open", docstatus: 1, modified: "2026-11-20 10:00:00" });
+  await api.sync();
+  assert.equal(get("leads", "L1").deal, "Interested Customer");
+  erp["Sales Invoice"].push({ name: "I-9", customer: "Durga", contact_mobile: "8639967636", grand_total: 5000, outstanding_amount: 5000, status: "Unpaid", docstatus: 1, modified: "2026-11-20 11:00:00" });
+  await api.sync();
+  assert.equal(get("leads", "L1").deal, "Won");
+  assert.equal(get("leads", "L1").value, 5000);
+});
+
 test("pipeline steps from documents", () => {
   assert.equal(stepFor("Quotation", { docstatus: 0 }), "");
   assert.equal(stepFor("Quotation", { docstatus: 1 }), "Quotation Shared");
