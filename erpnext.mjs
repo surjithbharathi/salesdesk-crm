@@ -187,7 +187,9 @@ export function createErpnext({ db, all, get, put, log, keyPath, checkUrl = publ
       const firstRun = !s.cursor?.Quotation && !s.cursor?.["Sales Invoice"];
       const out = {};
       for (const kind of Object.keys(KINDS)) {
-        const r = await pullKind(kind, s, firstRun);
+        // a kind read for the first time (say invoices, once ERPNext lets the CRM see them) only takes stock: its history
+        // moves nobody, as on the very first read
+        const r = await pullKind(kind, s, firstRun || !s.cursor?.[kind]);
         s.cursor = { ...(s.cursor || {}), [kind]: r.cursor };
         out[kind] = r;
       }

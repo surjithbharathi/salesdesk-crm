@@ -60,6 +60,7 @@ test("the first read only takes stock; later quotations and invoices note the le
   const { api, erp, notes, get } = world(t);
   await api.save({ baseUrl: "https://erp.example", apiKey: "k1", apiSecret: "s1", enabled: true });
   erp.Quotation.push({ name: "Q-OLD", party_name: "Durga", contact_mobile: "8639967636", grand_total: 100, status: "Open", docstatus: 1, modified: "2026-10-01 10:00:00" });
+  erp["Sales Invoice"].push({ name: "I-0", customer: "Someone", contact_mobile: "9000000001", grand_total: 50, outstanding_amount: 0, status: "Paid", docstatus: 1, modified: "2026-10-01 10:00:00" });
   const first = await api.sync();
   assert.equal(first.firstRun, true);
   assert.equal(notes.length, 0);
@@ -98,6 +99,8 @@ test("the first read only takes stock; later quotations and invoices note the le
 test("with Move leads forward off, a quotation moves nobody but an invoice still wins the lead", async (t) => {
   const { api, erp, get } = world(t);
   await api.save({ baseUrl: "https://erp.example", apiKey: "k1", apiSecret: "s1", enabled: true, autoStage: false });
+  erp.Quotation.push({ name: "Q-0", party_name: "Someone", contact_mobile: "9000000001", grand_total: 50, status: "Open", docstatus: 1, modified: "2026-10-01 10:00:00" });
+  erp["Sales Invoice"].push({ name: "I-0", customer: "Someone", contact_mobile: "9000000001", grand_total: 50, outstanding_amount: 0, status: "Paid", docstatus: 1, modified: "2026-10-01 10:00:00" });
   await api.sync();
   erp.Quotation.push({ name: "Q-9", party_name: "Durga", contact_mobile: "8639967636", grand_total: 5000, status: "Open", docstatus: 1, modified: "2026-11-20 10:00:00" });
   await api.sync();
@@ -106,6 +109,22 @@ test("with Move leads forward off, a quotation moves nobody but an invoice still
   await api.sync();
   assert.equal(get("leads", "L1").deal, "Won");
   assert.equal(get("leads", "L1").value, 5000);
+});
+
+test("invoices seen for the first time later only take stock: their history wins nobody", async (t) => {
+  const { api, erp, get } = world(t);
+  await api.save({ baseUrl: "https://erp.example", apiKey: "k1", apiSecret: "s1", enabled: true });
+  erp.Quotation.push({ name: "Q-A", party_name: "Durga", contact_mobile: "8639967636", grand_total: 100, status: "Open", docstatus: 1, modified: "2026-10-01 10:00:00" });
+  await api.sync();
+  // as on live: quotations already read, invoices never (the CRM could not see them), then ERPNext lets it see them
+  erp["Sales Invoice"].push({ name: "I-OLD", customer: "Durga", contact_mobile: "8639967636", grand_total: 900, outstanding_amount: 0, status: "Paid", docstatus: 1, modified: "2026-09-01 10:00:00" });
+  const s = await api.sync();
+  assert.equal(s.firstRun, false);
+  assert.equal(get("leads", "L1").deal, "Interested Customer", "an invoice from before is history: nobody is won by it");
+  erp["Sales Invoice"].push({ name: "I-NEW", customer: "Durga", contact_mobile: "8639967636", grand_total: 700, outstanding_amount: 700, status: "Unpaid", docstatus: 1, modified: "2026-11-25 10:00:00" });
+  await api.sync();
+  assert.equal(get("leads", "L1").deal, "Won");
+  assert.equal(get("leads", "L1").value, 1600, "the value counts every submitted invoice, the old one too");
 });
 
 test("pipeline steps from documents", () => {
