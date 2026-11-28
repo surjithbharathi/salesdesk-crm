@@ -37,8 +37,16 @@ const server=http.createServer(async(req,res)=>{
     }
     const target=(req.url||'').startsWith('/v1/')?runtime.mobilePort:runtime.webPort;
     const headers={...req.headers};delete headers['x-forwarded-host'];delete headers['x-forwarded-for'];
-    const proxy=http.request({hostname:'127.0.0.1',port:target,path:req.url,method:req.method,headers},response=>{res.writeHead(response.statusCode,response.headers);response.pipe(res);});
-    proxy.on('error',()=>{if(!res.headersSent){res.writeHead(502,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Workspace runtime unavailable'}));}else res.destroy();});req.on('aborted',()=>proxy.destroy());req.pipe(proxy);
+    // a fresh connection for every request (agent:false): a reused keep-alive connection can be closed by the runtime just as a
+    // request is sent on it (most often right after a long whole-CRM load), and the person then saw "Workspace runtime unavailable".
+    // A GET or HEAD that still meets a reset connection is sent once more.
+    const plain=['GET','HEAD'].includes(req.method);
+    const send=(retry)=>{
+      const proxy=http.request({hostname:'127.0.0.1',port:target,path:req.url,method:req.method,headers,agent:false},response=>{res.writeHead(response.statusCode,response.headers);response.pipe(res);});
+      proxy.on('error',error=>{if(res.headersSent)return res.destroy();if(retry&&plain&&error.code==='ECONNRESET')return send(false);res.writeHead(502,{'Content-Type':'application/json'});res.end(JSON.stringify({error:'Workspace runtime unavailable'}));});
+      req.on('aborted',()=>proxy.destroy());if(plain)proxy.end();else req.pipe(proxy);
+    };
+    send(true);
   }catch(error){res.writeHead(error.status||503,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({error:error.status?error.message:'Workspace unavailable'}));}
 });
 server.listen(3100,'0.0.0.0',()=>console.log('Salesdesk workspace gateway ready'));

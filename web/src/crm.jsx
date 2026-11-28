@@ -77,6 +77,8 @@ export function CrmProvider({ me, children }) {
     } catch (e) {
       if (e instanceof AuthError) clearState();
       setError(e.message);
+      // a failed first load (server busy or restarting) tries again by itself instead of staying on the error
+      if (!(e instanceof AuthError) && !latest.current) setTimeout(() => { if (!latest.current) reload(); }, 8000);
     }
   }, [uid]);
   useEffect(() => {
