@@ -55,6 +55,8 @@ final class SimplePreferences {
             if(!CallBridgeService.permissions(a)){a.pendingBridgeSetup=true;a.requestPermissions(android.os.Build.VERSION.SDK_INT>=33?new String[]{Manifest.permission.CALL_PHONE,Manifest.permission.READ_PHONE_STATE,Manifest.permission.POST_NOTIFICATIONS}:new String[]{Manifest.permission.CALL_PHONE,Manifest.permission.READ_PHONE_STATE},304);}
             else enableBridge();
         });
+        // the look, dark mode and which WhatsApp the chat buttons open
+        a.appearance();
         LinearLayout more=a.card();a.button(more,"Advanced & help",()->{a.screen="Advanced";a.render();});
         a.button(more,"Sign out",()->new AlertDialog.Builder(a).setMessage("Sign out and pause syncing?").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,w)->a.logout()).show());
     }
