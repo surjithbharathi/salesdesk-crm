@@ -119,7 +119,7 @@ try {
 
   // the ribbon: name, stage, owner, company, place and Open lead
   let text = await panelText();
-  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("New Lead") && text.includes("↗") && text.includes("⏰ | 1"), text.slice(text.indexOf("Ravi Test") - 20, text.indexOf("Ravi Test") + 120));
+  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("New Lead") && text.includes("↗") && text.includes("1 follow-up"), text.slice(text.indexOf("Ravi Test") - 20, text.indexOf("Ravi Test") + 120));
   check("ribbon does not show the long panel", !text.includes("Save note") && !text.includes("History"));
   await shot("ext-1-ribbon.png");
 
@@ -201,6 +201,18 @@ try {
   found = false;
   for (let i = 0; i < 10 && !found; i++) { await sleep(1000); const t = await panelText(); found = t.includes("+91 90000 11111") && t.includes("↗"); }
   check("saved contact found by its saved name", found, (await panelText()).slice(-200));
+
+  // speed: switching chats shows the lead quickly
+  for (const [title, jid, label] of [["+91 98123 45678", "919812345678", "seen before"], ["+91 90000 11111", "919000011111", "seen before 2"]]) {
+    await openChat("Somebody else", "false_919999999999@c.us_3EB0EEE");
+    await sleep(1200);
+    const t0 = Date.now();
+    await openChat(title, `false_${jid}@c.us_3EB0FFF`);
+    let ok = false;
+    while (!ok && Date.now() - t0 < 5000) { await sleep(50); const t = await panelText(); ok = t.includes("↗") && !t.includes("check pannudhu"); }
+    const ms = Date.now() - t0;
+    check(`chat switch shows the lead in under 1 s (${label}: ${ms} ms)`, ok && ms < 1000);
+  }
 
   // a group chat hides the ribbon
   await evaluate(`document.querySelector("#main [data-id]").setAttribute("data-id", "false_120363000000@g.us_X"); document.querySelector("#main header span").textContent = "Dealers group"; document.querySelector("#main header span").title = "Dealers group";`);

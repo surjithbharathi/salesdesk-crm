@@ -3,16 +3,16 @@
   if (window.__salesdeskPanel) return;
   window.__salesdeskPanel = true;
   const { send, h, digits, prettyPhone, ago, when, tomorrowAt10 } = SD;
-  const SIDE = 300;
+  const SIDE = 380;
 
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
-  .bar { position: fixed; z-index: 2147483000; display: none; align-items: center; gap: 12px; padding: 14px 14px 14px 16px; min-width: 330px; max-width: 460px;
+  .bar { position: fixed; z-index: 2147483000; display: none; align-items: center; gap: 12px; padding: 16px 18px; min-width: 380px; max-width: 460px;
     background: #fff; color: #1f2328; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); font-size: 13px; line-height: 1.3; }
   .bar.mini { min-width: 0; padding: 0; border-radius: 50%; background: transparent; box-shadow: none; }
   .ico { position: relative; width: 42px; height: 42px; border-radius: 50%; background: #efe9ff; color: #6d4bd8; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; flex: none; }
-  .ico.s { background: #1f6feb; color: #fff; font-weight: 800; font-size: 19px; }
+  .ico.s { background: linear-gradient(135deg, #1f6feb, #7c3aed); color: #fff; font-weight: 800; font-size: 19px; }
   .badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #fff; color: #1f2328; border: 1px solid #d0d7de; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
   .badge.due { background: #cf222e; color: #fff; border-color: #cf222e; }
   .col { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
@@ -27,16 +27,40 @@
   .av { width: 38px; height: 38px; border-radius: 50%; background: #8b5cf6; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; flex: none; }
   .av.none { background: #d0d7de; color: #57606a; }
   .fold { width: 26px; height: 26px; border-radius: 50%; border: 0; background: #f0f2f5; color: #57606a; cursor: pointer; font-size: 12px; align-self: flex-start; flex: none; }
-  button.b { border: 1px solid #1f6feb; background: #1f6feb; color: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px; font-weight: 600; flex: none; }
-  button.b.ghost { background: #fff; color: #1f2328; border-color: #d0d7de; }
+  button.b { border: 0; background: linear-gradient(90deg, #1f6feb, #7c3aed); color: #fff; border-radius: 8px; padding: 7px 14px; cursor: pointer; font-size: 12px; font-weight: 600; flex: none; }
+  button.b.ghost { background: #fff; color: #334155; border: 1px solid #e2e8f0; }
   button:disabled { opacity: .5; cursor: default; }
-  .mini-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; border: 0; background: #1f6feb; color: #fff; font-weight: 800; font-size: 18px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  .mini-btn { position: relative; width: 50px; height: 50px; border-radius: 50%; border: 0; background: linear-gradient(135deg, #1f6feb, #7c3aed); color: #fff; font-weight: 800; font-size: 18px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   input { border: 1px solid #d0d7de; border-radius: 5px; padding: 5px 8px; font-size: 12px; width: 140px; }
   .err { color: #a40e26; white-space: normal; }
-  .bar.found { cursor: pointer; }
+  .bar.found { cursor: pointer; padding: 0; width: 410px; max-width: 410px; flex-direction: column; align-items: stretch; gap: 0; overflow: hidden;
+    border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 12px 32px rgba(15,23,42,.28); transition: box-shadow .15s, transform .15s; }
+  .bar.found:hover { box-shadow: 0 16px 40px rgba(15,23,42,.36); transform: translateY(-1px); }
+  .lead { display: flex; flex-direction: column; }
+  .strip { height: 5px; background: linear-gradient(90deg, #1f6feb, #7c3aed, #db2777); }
+  .lead .main { padding: 14px 16px 14px; }
+  .hrow { display: flex; align-items: center; gap: 13px; }
+  .cav { width: 54px; height: 54px; border-radius: 50%; flex: none; background: linear-gradient(135deg, #1f6feb, #7c3aed); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; letter-spacing: .5px; box-shadow: 0 3px 10px rgba(79,70,229,.35); }
+  .who { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+  .nm { font-size: 19px; font-weight: 700; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ph { font-size: 13.5px; color: #64748b; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .brand { display: flex; align-items: center; gap: 6px; align-self: flex-start; font-size: 11px; font-weight: 700; color: #94a3b8; letter-spacing: .3px; }
+  .brand i { font-style: normal; width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, #1f6feb, #7c3aed); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 13px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #f1f5f9; color: #334155; white-space: nowrap; }
+  .tag .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .tag.st { background: var(--bg); color: var(--fg); }
+  .tag.late { background: #fee2e2; color: #b91c1c; }
+  .tag.soon { background: #fef3c7; color: #92400e; }
+  .acts { display: flex; gap: 8px; margin-top: 14px; }
+  .acts button { flex: none; border-radius: 9px; padding: 9px 14px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid #e2e8f0; background: #fff; color: #334155; }
+  .acts button:hover { background: #f8fafc; }
+  .acts button.go { flex: 1; border: 0; color: #fff; background: linear-gradient(90deg, #1f6feb, #7c3aed); box-shadow: 0 3px 10px rgba(79,70,229,.3); }
+  .acts button.go:hover { filter: brightness(1.07); }
   .side { position: fixed; z-index: 2147483000; top: 0; right: 0; bottom: 0; width: ${SIDE}px; display: none; flex-direction: column; background: #fff; color: #1f2328;
-    border-left: 1px solid #d0d7de; font-size: 12px; line-height: 1.4; }
-  .side .top { display: flex; align-items: center; gap: 10px; padding: 12px; border-bottom: 1px solid #eaeef2; }
+    border-left: 1px solid #d0d7de; font-size: 13px; line-height: 1.4; }
+  .side .top { border-bottom: 1px solid #eaeef2; }
   .side .body { flex: 1; overflow-y: auto; padding: 10px 12px; }
   .side h5 { display: flex; align-items: center; margin: 4px 0 8px; font-size: 13px; font-weight: 600; color: #24292f; }
   .side h5 .grow { flex: 1; }
@@ -111,7 +135,7 @@
           book.byName = byName; book.byLid = byLid;
         } finally { db.close(); }
       } catch { /* storage not readable: fall back to the page */ }
-      finally { book.at = Date.now(); book.loading = null; }
+      finally { book.at = Date.now(); book.loading = null; setTimeout(() => refresh(false), 0); }
     })();
     return book.loading;
   }
@@ -216,13 +240,24 @@
   async function lookup(phone, force) {
     const hit = cache.get(phone);
     if (!force && hit && Date.now() - hit.at < 30000) return hit.data;
+    // seen before: show it at once and bring it up to date behind the scenes
+    if (!force && hit && Date.now() - hit.at < 600000) {
+      send("lookup", { phone }).then((r) => {
+        if (!r.ok) return;
+        cache.set(phone, { at: Date.now(), data: r.data });
+        if (chat?.phone === phone && JSON.stringify(r.data) !== JSON.stringify(result)) { result = r.data; render(); }
+      });
+      return hit.data;
+    }
     const r = await send("lookup", { phone });
     if (r.ok) cache.set(phone, { at: Date.now(), data: r.data });
     return r;
   }
 
+  let sessionP = null;
   async function refresh(force) {
-    if (!session || force) await checkSession();
+    if (force) await checkSession();
+    else if (!session && !sessionP) sessionP = checkSession().finally(() => { sessionP = null; render(); }); // in parallel with the lookup
     const c = currentChat();
     const key = c ? `${c.title}|${c.phone}|${c.group}` : "";
     if (!force && key === lastKey) { place(); return; }
@@ -233,13 +268,18 @@
     form = null;
     noteText = "";
     render();
-    if (!session?.signedIn || !c?.phone || c.group) return;
+    if ((session && !session.signedIn) || !c?.phone || c.group) return;
     const r = await lookup(c.phone, force);
     if (lastKey !== key) return; // another chat opened meanwhile
+    if (r.ok === false && r.status === 401) { session = { signedIn: false, status: 401 }; lastKey = ""; render(); return; }
     result = r.ok === false ? { error: r.error } : r.ok ? r.data : r;
     render();
   }
-  setInterval(() => refresh(false), 900);
+  // react as soon as WhatsApp opens another chat; the timer is only a fallback
+  let queued = false;
+  new MutationObserver(() => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; refresh(false); }); })
+    .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["title", "data-id"] });
+  setInterval(() => refresh(false), 1500);
   window.addEventListener("resize", place);
   setInterval(async () => { const was = session?.signedIn; await checkSession(); if (was !== session.signedIn) refresh(true); }, 120000);
 
@@ -251,10 +291,6 @@
     const sec = Math.max(0, Math.round((Date.now() - t) / 1000));
     return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.round(sec / 60)}m` : sec < 86400 ? `${Math.round(sec / 3600)}h` : `${Math.round(sec / 86400)}d`;
   };
-  function stageChip(lead) {
-    const s = lead.deal || lead.stage || "New";
-    return h("span", { class: `chip ${s === "Won" ? "won" : s === "Lost" ? "lost" : ""}` }, s === "New" ? "New Lead" : s);
-  }
   const dueCount = () => (result?.tasks || []).filter((t) => Date.parse(t.due) < Date.now()).length;
 
   function details() {
@@ -309,8 +345,8 @@
   }
 
   function view() {
-    if (!session) return [logo(), h("span", { class: "muted" }, "Salesdesk…")];
-    if (!session.signedIn) {
+    if (!session && !result) return [logo(), h("span", { class: "muted" }, "Salesdesk…")];
+    if (session && !session.signedIn) {
       return [logo(), h("div", { class: "col" }, h("span", { class: "err" }, session.status === 401 || !session.error ? "Salesdesk login aagala" : session.error),
         h("div", { class: "line" }, h("button", { class: "b", onclick: () => send("openCrm", {}) }, "Login"), h("button", { class: "b ghost", onclick: () => refresh(true) }, "Retry"))), fold()];
     }
@@ -321,25 +357,41 @@
     return leadHead(fold());
   }
 
+  const STAGE_COLORS = { New: ["#dbeafe", "#1d4ed8"], Won: ["#dcfce7", "#15803d"], Lost: ["#fee2e2", "#b91c1c"], "Later Purchase": ["#f1f5f9", "#475569"] };
+  function stageTag(l) {
+    const s = l.deal || l.stage || "New";
+    const [bg, fg] = STAGE_COLORS[s] || ["#ede9fe", "#6d28d9"];
+    return h("span", { class: "tag st", style: `--bg:${bg};--fg:${fg}` }, h("span", { class: "dot" }), s === "New" ? "New Lead" : s);
+  }
+  const initials = (name) => (String(name || "").trim().split(/\s+/).filter((w) => /\p{L}/u.test(w[0] || "")).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "#");
+
   function leadHead(end) {
     const l = result.lead;
-    const tasks = result.tasks || [];
+    const tasks = [...(result.tasks || [])].sort((a, b) => Date.parse(a.due) - Date.parse(b.due));
     const owner = l.ownerName || "";
-    const copy = h("button", { class: "link dim", title: "Number copy pannu", onclick: async () => { await navigator.clipboard.writeText(prettyPhone(l.phone)).catch(() => {}); copy.textContent = "✓"; setTimeout(() => { copy.textContent = "⧉"; }, 1200); } }, "⧉");
-    return [
-      h("span", { class: "ico", title: tasks.length ? `${tasks.length} open follow-up${dueCount() ? `, ${dueCount()} late` : ""}` : "Open follow-up illa" }, "⏰", h("span", { class: `badge ${dueCount() ? "due" : ""}` }, String(tasks.length))),
-      h("div", { class: "col" },
-        h("div", { class: "line" },
-          h("span", { class: "name", title: l.name || "" }, l.name || prettyPhone(l.phone)),
-          !result.viewOnly && h("button", { class: "link", title: "Open lead (CRM)", onclick: () => send("openCrm", { leadId: l.id }) }, "↗"),
-          copy),
-        h("div", { class: "line" },
-          stageChip(l),
-          l.updatedAt && h("span", { class: "chip ghost", title: "Last update" }, short(l.updatedAt),
-            h("button", { class: "link", title: "Refresh", onclick: () => { cache.delete(chat.phone); refresh(true); } }, "⟳")),
-          result.viewOnly && h("span", { class: "muted" }, "view only"))),
-      h("span", { class: `av ${owner ? "" : "none"}`, title: owner ? `Owner: ${owner}` : "Unassigned" }, owner ? owner.trim()[0].toUpperCase() : "?"),
-      end];
+    const late = dueCount();
+    const copy = h("button", { title: "Number copy pannu", onclick: async () => { await navigator.clipboard.writeText(prettyPhone(l.phone)).catch(() => {}); copy.textContent = "✓ Copied"; setTimeout(() => { copy.textContent = "⧉ Copy"; }, 1200); } }, "⧉ Copy");
+    const next = tasks[0];
+    return [h("div", { class: "lead" },
+      h("div", { class: "strip" }),
+      h("div", { class: "main" },
+        h("div", { class: "hrow" },
+          h("span", { class: "cav" }, initials(l.name)),
+          h("div", { class: "who" },
+            h("span", { class: "nm", title: l.name || "" }, l.name || prettyPhone(l.phone)),
+            h("span", { class: "ph" }, prettyPhone(l.phone), l.city && h("span", {}, "· " + l.city))),
+          h("div", { class: "brand" }, h("i", {}, "S"), "SALESDESK", end)),
+        h("div", { class: "chips" },
+          stageTag(l),
+          h("span", { class: "tag", title: owner ? `Owner: ${owner}` : "Owner illa" }, "👤 ", owner || "Unassigned"),
+          h("span", { class: `tag ${late ? "late" : tasks.length ? "soon" : ""}`, title: next ? `${next.title} — ${when(next.due)}` : "" },
+            "⏰ ", tasks.length ? `${tasks.length} follow-up${tasks.length > 1 ? "s" : ""}${late ? ` · ${late} late` : ` · ${when(next.due)}`}` : "No follow-up"),
+          l.updatedAt && h("span", { class: "tag", title: "Last update" }, "🕘 ", short(l.updatedAt))),
+        h("div", { class: "acts" },
+          result.viewOnly ? h("span", { class: "muted", style: "align-self:center" }, "Vera oruthar-oda lead (view only)")
+            : h("button", { class: "go", title: "CRM-la lead page open pannu", onclick: () => send("openCrm", { leadId: l.id }) }, "↗ Open lead"),
+          copy,
+          h("button", { title: "Refresh", onclick: () => { cache.delete(chat.phone); refresh(true); } }, "⟳"))))];
   }
 
   async function act(op, args) {
