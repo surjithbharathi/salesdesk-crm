@@ -24,7 +24,7 @@ Password, API key edhuvum extension kekkadhu, save pannadhu. Chrome-la already l
 3. Right top-la **Developer mode** on pannunga.
 4. **Load unpacked** click panni, indha `chrome-extension` folder-a select pannunga.
 5. "Salesdesk for WhatsApp Web" varum. Puzzle icon (🧩) → Salesdesk-a **pin** pannunga.
-6. Adhe Chrome-la `https://salesdesk-crm.srv2101310.hstgr.cloud` open panni login pannunga.
+6. Adhe Chrome-la `https://crm.deviindustries.com` open panni login pannunga. (Vera address use panna: toolbar icon → Settings.)
 7. `https://web.whatsapp.com` open pannunga. Right side-la **Salesdesk** panel varum. Mooda **×**, thirumba open panna right side-la irukkura **SALESDESK** tab.
 
 Code update aana: `chrome://extensions` → Salesdesk card-la **↻ (reload)** → WhatsApp Web tab-a refresh (F5).

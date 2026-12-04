@@ -7,6 +7,7 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAng9POZtDFjqMQkrMIDJys7KKnWSzEHrAqptmc38zmEMKNuDh2j2NGpxBULH+ojvUgJCzATyeInff6bnvVqWwueeub46fxnfUWdMCuUWs4oTK35vwHc0qXTKasXoP8OFKkkhADebC7DCNMQA799T5g3iZrrkLu0NJv4vrl/sn+hdWrNaD6eCUqx/tXPR2Lbiz+tXr+/8Fhy3rytQaKPH1B5/JSfeLfqsfLec0WKLVumr1ay+kPcgMTvVuad/peLv9vWE7p/MWsmB0JH1hMG98r60e40GjglrDOg8CYihjqeMCtDjTkoHZvHP0fbb5M0u3jayuy3I4DEGYrT39hRoddwIDAQAB",
   "permissions": ["storage"],
   "host_permissions": [
+    "https://crm.deviindustries.com/*",
     "https://salesdesk-crm.srv2101310.hstgr.cloud/*",
     "https://web.whatsapp.com/*",
     "http://127.0.0.1/*",

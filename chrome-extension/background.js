@@ -1,6 +1,6 @@
 // Salesdesk extension service worker. Every CRM call goes through here: it runs with the extension's host permission,
 // so the browser sends the person's own Salesdesk sign-in cookie. No password or key is ever asked for or kept.
-const DEFAULT_CRM = "https://salesdesk-crm.srv2101310.hstgr.cloud";
+const DEFAULT_CRM = "https://crm.deviindustries.com";
 
 async function crmBase() {
   const { crmUrl } = await chrome.storage.local.get("crmUrl");
