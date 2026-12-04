@@ -36,6 +36,7 @@ import { createMobileSync, MAX_AUDIO } from "./mobile-sync.mjs";
 import { PIPELINE } from "./pipeline.mjs";
 import { createUserAuth } from "./user-auth.mjs";
 import { scopedState, visibleTo, othersLeads } from "./user-scope.mjs";
+import { lookupPhone, extensionOrigins } from "./extension-lookup.mjs";
 import { createClickToCall } from "./click-to-call.mjs";
 import { bridgeConfig, createAutomationBridge } from "./automation-bridge.mjs";
 import { createWorkflows } from "./workflows.mjs";
@@ -59,6 +60,7 @@ const allowedOrigins = [
   "http://127.0.0.1:" + port,
   ...(publicOrigin ? [publicOrigin] : []),
   ...aliasOrigins,
+  ...extensionOrigins(process.env.EXTENSION_ORIGINS), // the Salesdesk Chrome extension (chrome-extension/), signed in with the same session
 ];
 const bindHost = process.env.BIND_HOST || "127.0.0.1";
 await mkdir(new URL("./data/", import.meta.url), { recursive: true });
@@ -1494,6 +1496,7 @@ const server = http.createServer(async (req, res) => {
           "/api/whatsapp/status",
           "/api/click-to-call/devices",
           "/api/notifications",
+          "/api/extension/lookup",
         ].includes(url.pathname) || /^\/api\/mobile\/recordings\/[a-f0-9-]{36}$/.test(url.pathname) || /^\/api\/leads\/[\w-]{1,80}\/history$/.test(url.pathname) || /^\/api\/erpnext\/lead\/[\w-]{1,80}(\/customer)?$/.test(url.pathname) || url.pathname === "/api/erpnext/items";
       const allowedWrite =
         (url.pathname === "/api/click-to-call/request" && req.method === "POST") ||
@@ -1827,6 +1830,27 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/leads/whose" && req.method === "GET") {
       if (!member) return send(200, []);
       return send(200, othersLeads(all, identity.user.id, url.searchParams.get("q") || "", (id) => get("users", id)?.name || ""));
+    }
+    // the Chrome extension: the lead of one phone number (the open WhatsApp Web chat), see extension-lookup.mjs
+    if (url.pathname === "/api/extension/lookup" && req.method === "GET") {
+      const id = identity?.user.id || "";
+      const rows = (sql, ...args) => db.prepare(sql).all(...args).map((r) => JSON.parse(r.body));
+      const one = (l) => (l ? unalias("leads", [l])[0] : null);
+      send(200, {
+        me: identity ? { id, name: identity.user.name || "", role: identity.user.role } : null,
+        ...lookupPhone(url.searchParams.get("phone") || "", {
+          id, member: Boolean(member),
+          calls: !id || workspaceAccess.can(id, "calls.read"), messages: !id || workspaceAccess.can(id, "messages.read"),
+          canCall: (l) => !l.archived && (!id || l.owner === id || !l.owner || !member),
+        }, {
+          leadByKey: (key) => one(rows("SELECT body FROM records WHERE kind='leads' AND json_extract(body,'$.phoneKey')=? LIMIT 1", key)[0]),
+          lead: (leadId) => one(get("leads", leadId)),
+          activities: (leadId) => rows("SELECT body FROM records WHERE kind='activities' AND json_extract(body,'$.leadId')=? ORDER BY rowid DESC LIMIT 200", leadId),
+          tasks: (leadId) => unalias("tasks", rows("SELECT body FROM records WHERE kind='tasks' AND json_extract(body,'$.leadId')=?", leadId)),
+          nameOf: (userId) => get("users", userId)?.name || "",
+        }),
+      });
+      return;
     }
     if (url.pathname === "/api/deleted-leads" && req.method === "GET") {
       if (identity && !["owner", "admin"].includes(workspaceAccess.profile(identity.user.id).role)) bad("Only an admin can see deleted leads", 403);
