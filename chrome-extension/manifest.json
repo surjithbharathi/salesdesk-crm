@@ -3,7 +3,7 @@
   "name": "Salesdesk for WhatsApp Web",
   "short_name": "Salesdesk",
   "version": "0.1.0",
-  "description": "A small Salesdesk ribbon on WhatsApp Web: the open chat's lead (name, owner, stage), details on hover, and Open lead in the CRM.",
+  "description": "Salesdesk on WhatsApp Web: a small card with the open chat's lead, details on hover, follow-ups and notes in a side panel, and Open lead in the CRM.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAng9POZtDFjqMQkrMIDJys7KKnWSzEHrAqptmc38zmEMKNuDh2j2NGpxBULH+ojvUgJCzATyeInff6bnvVqWwueeub46fxnfUWdMCuUWs4oTK35vwHc0qXTKasXoP8OFKkkhADebC7DCNMQA799T5g3iZrrkLu0NJv4vrl/sn+hdWrNaD6eCUqx/tXPR2Lbiz+tXr+/8Fhy3rytQaKPH1B5/JSfeLfqsfLec0WKLVumr1ay+kPcgMTvVuad/peLv9vWE7p/MWsmB0JH1hMG98r60e40GjglrDOg8CYihjqeMCtDjTkoHZvHP0fbb5M0u3jayuy3I4DEGYrT39hRoddwIDAQAB",
   "permissions": ["storage"],
   "host_permissions": [

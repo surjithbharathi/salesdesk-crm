@@ -119,7 +119,7 @@ try {
 
   // the ribbon: name, stage, owner, company, place and Open lead
   let text = await panelText();
-  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("Owner:") && text.includes("Ravi Plastics") && text.includes("Coimbatore") && text.includes("Open lead"), text.slice(0, 300));
+  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("New Lead") && text.includes("↗") && text.includes("⏰ | 1"), text.slice(text.indexOf("Ravi Test") - 20, text.indexOf("Ravi Test") + 120));
   check("ribbon does not show the long panel", !text.includes("Save note") && !text.includes("History"));
   await shot("ext-1-ribbon.png");
 
@@ -131,12 +131,36 @@ try {
   await shot("ext-2-hover.png");
 
   // Open lead opens that lead in the CRM
-  await click(await find("BUTTON", "Open lead"));
+  await click(await find("BUTTON", "↗"));
   await sleep(2000);
   const tabs = (await cdp("Target.getTargets")).targetInfos.filter((t) => t.type === "page").map((t) => t.url);
   check("Open lead opens the lead page in the CRM", tabs.some((u) => u === `${CRM}/next/#/leads?lead=${lead.data.id}`), tabs.join(" "));
   await cdp("Target.activateTarget", { targetId });
   await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 600 }, s);
+
+  // a click on the card opens the side panel: follow-ups, add follow-up, note
+  await click(await find("SPAN", "Ravi Test"));
+  await sleep(800);
+  text = await panelText();
+  check("click opens the side panel with follow-ups", text.includes("Call followups") && text.includes("Send quotation") && text.includes("Done"), text.slice(text.indexOf("Call followups"), text.indexOf("Call followups") + 120));
+  await shot("ext-5-side.png");
+  await click(await find("BUTTON", "Done"));
+  await sleep(2500);
+  check("follow-up done from the side panel", (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.tasks.length === 0);
+  await click(await find("BUTTON", "+ Add followup"));
+  await sleep(400);
+  await click(await find("BUTTON", "Save"));
+  await sleep(2500);
+  const fu = (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.tasks;
+  check("follow-up added from the side panel", fu.length === 1 && fu[0].title === "Call Ravi Test", JSON.stringify(fu));
+  await type(await find("TEXTAREA"), "Side panel note from e2e");
+  await click(await find("BUTTON", "Save note"));
+  await sleep(2500);
+  check("note saved from the side panel", (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.activities.some((a) => a.text === "Side panel note from e2e"));
+  await shot("ext-6-side-after.png");
+  await click(await find("BUTTON", "▲"));
+  await sleep(500);
+  check("▲ closes the side panel", !(await panelText()).includes("Call followups"));
 
   // switch to an unknown number's chat
   await evaluate(`(() => { const m = document.querySelector("#main"); m.querySelector("header span").textContent = "+91 90000 11111"; m.querySelector("header span").title = "+91 90000 11111"; m.querySelector("[data-id]").setAttribute("data-id", "false_919000011111@c.us_3EB0BBB"); })()`);
@@ -149,13 +173,40 @@ try {
   const made = await api("extension/lookup?phone=9000011111", "GET", null, cookie);
   check("lead created from the ribbon (a write from the extension origin)", made.data.found && made.data.lead.source === "WhatsApp", JSON.stringify(made.data.lead || {}));
   text = await panelText();
-  check("ribbon then shows the new lead", text.includes("Open lead"), text.slice(0, 200));
+  check("ribbon then shows the new lead", text.includes("↗") && !text.includes("lead illa"));
+
+  // fold to the small round button and back
+  await click(await find("BUTTON", "▲"));
+  await sleep(500);
+  text = await panelText();
+  check("fold shows only the small S button", !text.includes("↗") && !!(await find("BUTTON", "S")));
+  await shot("ext-4-folded.png");
+  await click(await find("BUTTON", "S"));
+  await sleep(500);
+  check("unfold shows the lead again", (await panelText()).includes("↗"));
+
+  // saved contacts: WhatsApp shows only a name and a "@lid" id; the number comes from WhatsApp's own IndexedDB
+  await evaluate(`new Promise((res) => { const r = indexedDB.open("model-storage", 5); r.onupgradeneeded = () => r.result.createObjectStore("contact", { keyPath: "id" });
+    r.onsuccess = () => { const t = r.result.transaction("contact", "readwrite"); const st = t.objectStore("contact");
+      st.put({ id: "98765432109876@lid", phoneNumber: "919812345678@c.us", name: "Ravi Saved" });
+      st.put({ id: "919000011111@c.us", name: "Suresh Saved", shortName: "Suresh" });
+      t.oncomplete = () => { r.result.close(); res(true); }; }; })`);
+  const openChat = (title, dataId) => evaluate(`(() => { const m = document.querySelector("#main"); m.querySelector("header span").textContent = ${JSON.stringify(title)}; m.querySelector("header span").title = ${JSON.stringify(title)}; m.querySelector("[data-id]").setAttribute("data-id", ${JSON.stringify(dataId)}); })()`);
+  await openChat("Ravi Saved", "false_98765432109876@lid_3EB0CCC");
+  let found = false;
+  for (let i = 0; i < 25 && !found; i++) { await sleep(1000); found = (await panelText()).includes("Ravi Test"); }
+  check("saved contact with a @lid id: number read from WhatsApp storage", found, (await panelText()).slice(-200));
+  await shot("ext-7-saved-contact.png");
+  await openChat("Suresh Saved", "false_11111111111111@lid_3EB0DDD");
+  found = false;
+  for (let i = 0; i < 10 && !found; i++) { await sleep(1000); const t = await panelText(); found = t.includes("+91 90000 11111") && t.includes("↗"); }
+  check("saved contact found by its saved name", found, (await panelText()).slice(-200));
 
   // a group chat hides the ribbon
   await evaluate(`document.querySelector("#main [data-id]").setAttribute("data-id", "false_120363000000@g.us_X"); document.querySelector("#main header span").textContent = "Dealers group"; document.querySelector("#main header span").title = "Dealers group";`);
   await sleep(2500);
   text = await panelText();
-  check("group chat shows no ribbon", !text.includes("Open lead") && !text.includes("lead illa"), text.slice(0, 200));
+  check("group chat shows no ribbon", !text.includes("↗") && !text.includes("lead illa"));
 
   // popup page
   const pop = await cdp("Target.createTarget", { url: `chrome-extension://${extId}/popup.html` });
