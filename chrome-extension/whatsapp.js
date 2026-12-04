@@ -8,30 +8,30 @@
   const CSS = `
   :host { all: initial; }
   * { box-sizing: border-box; font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
-  .bar { position: fixed; z-index: 2147483000; display: none; align-items: center; gap: 10px; padding: 10px 10px 10px 12px; min-width: 250px; max-width: 380px;
-    background: #fff; color: #1f2328; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.25); font-size: 12px; line-height: 1.3; }
+  .bar { position: fixed; z-index: 2147483000; display: none; align-items: center; gap: 12px; padding: 14px 14px 14px 16px; min-width: 330px; max-width: 460px;
+    background: #fff; color: #1f2328; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25); font-size: 13px; line-height: 1.3; }
   .bar.mini { min-width: 0; padding: 0; border-radius: 50%; background: transparent; box-shadow: none; }
-  .ico { position: relative; width: 32px; height: 32px; border-radius: 50%; background: #efe9ff; color: #6d4bd8; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; flex: none; }
-  .ico.s { background: #1f6feb; color: #fff; font-weight: 800; font-size: 15px; }
-  .badge { position: absolute; top: -4px; right: -4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #fff; color: #1f2328; border: 1px solid #d0d7de; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .ico { position: relative; width: 42px; height: 42px; border-radius: 50%; background: #efe9ff; color: #6d4bd8; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; flex: none; }
+  .ico.s { background: #1f6feb; color: #fff; font-weight: 800; font-size: 19px; }
+  .badge { position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px; background: #fff; color: #1f2328; border: 1px solid #d0d7de; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
   .badge.due { background: #cf222e; color: #fff; border-color: #cf222e; }
-  .col { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-  .line { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
-  .name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .col { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1; }
+  .line { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+  .name { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
   .muted { color: #656d76; overflow: hidden; text-overflow: ellipsis; }
-  .chip { padding: 2px 8px; border-radius: 4px; background: #d0d7de; color: #24292f; font-size: 11px; font-weight: 600; flex: none; }
+  .chip { padding: 3px 10px; border-radius: 5px; background: #d0d7de; color: #24292f; font-size: 12px; font-weight: 600; flex: none; }
   .chip.won { background: #dafbe1; color: #1a7f37; } .chip.lost { background: #ffebe9; color: #cf222e; }
   .chip.ghost { background: #fff; border: 1px solid #d0d7de; border-radius: 999px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
-  .link { background: transparent; border: 0; padding: 0; color: #1f6feb; cursor: pointer; font-size: 13px; line-height: 1; flex: none; }
+  .link { background: transparent; border: 0; padding: 0; color: #1f6feb; cursor: pointer; font-size: 16px; line-height: 1; flex: none; }
   .link.dim { color: #8c959f; }
-  .av { width: 30px; height: 30px; border-radius: 50%; background: #8b5cf6; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; flex: none; }
+  .av { width: 38px; height: 38px; border-radius: 50%; background: #8b5cf6; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; flex: none; }
   .av.none { background: #d0d7de; color: #57606a; }
-  .fold { width: 22px; height: 22px; border-radius: 50%; border: 0; background: #f0f2f5; color: #57606a; cursor: pointer; font-size: 11px; align-self: flex-start; flex: none; }
-  button.b { border: 1px solid #1f6feb; background: #1f6feb; color: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; font-size: 11px; font-weight: 600; flex: none; }
+  .fold { width: 26px; height: 26px; border-radius: 50%; border: 0; background: #f0f2f5; color: #57606a; cursor: pointer; font-size: 12px; align-self: flex-start; flex: none; }
+  button.b { border: 1px solid #1f6feb; background: #1f6feb; color: #fff; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px; font-weight: 600; flex: none; }
   button.b.ghost { background: #fff; color: #1f2328; border-color: #d0d7de; }
   button:disabled { opacity: .5; cursor: default; }
-  .mini-btn { position: relative; width: 36px; height: 36px; border-radius: 50%; border: 0; background: #1f6feb; color: #fff; font-weight: 800; font-size: 15px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
-  input { border: 1px solid #d0d7de; border-radius: 5px; padding: 3px 6px; font-size: 11px; width: 120px; }
+  .mini-btn { position: relative; width: 44px; height: 44px; border-radius: 50%; border: 0; background: #1f6feb; color: #fff; font-weight: 800; font-size: 18px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  input { border: 1px solid #d0d7de; border-radius: 5px; padding: 5px 8px; font-size: 12px; width: 140px; }
   .err { color: #a40e26; white-space: normal; }
   .bar.found { cursor: pointer; }
   .side { position: fixed; z-index: 2147483000; top: 0; right: 0; bottom: 0; width: ${SIDE}px; display: none; flex-direction: column; background: #fff; color: #1f2328;
@@ -51,8 +51,8 @@
   .form textarea { min-height: 50px; resize: vertical; }
   .hist { padding: 6px 0; border-bottom: 1px solid #f0f2f5; }
   .hist .note { white-space: pre-wrap; word-break: break-word; }
-  .card { position: fixed; z-index: 2147483001; width: 320px; display: none; background: #fff; color: #1f2328; border: 1px solid #d0d7de; border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 10px 12px; font-size: 12px; line-height: 1.45; }
+  .card { position: fixed; z-index: 2147483001; width: 360px; display: none; background: #fff; color: #1f2328; border: 1px solid #d0d7de; border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 12px 14px; font-size: 13px; line-height: 1.45; }
   .card .t { font-size: 14px; font-weight: 700; margin-bottom: 4px; word-break: break-word; }
   .kv { display: grid; grid-template-columns: 82px 1fr; gap: 2px 8px; margin-top: 6px; }
   .kv span:nth-child(odd) { color: #656d76; }
@@ -177,7 +177,7 @@
     if (!result?.found || mini || sideOpen() || bar.style.display === "none") return;
     card.replaceChildren(...details());
     const r = bar.getBoundingClientRect();
-    Object.assign(card.style, { display: "block", top: `${Math.round(r.bottom + 6)}px`, left: `${Math.round(Math.max(8, r.right - 320))}px` });
+    Object.assign(card.style, { display: "block", top: `${Math.round(r.bottom + 6)}px`, left: `${Math.round(Math.max(8, r.right - 360))}px` });
   };
   const hideCard = () => { clearTimeout(hideTimer); hideTimer = setTimeout(() => { card.style.display = "none"; card.replaceChildren(); }, 250); };
   bar.addEventListener("mouseenter", showCard);
