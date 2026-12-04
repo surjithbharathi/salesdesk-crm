@@ -4,6 +4,7 @@ import { hashFor } from "../format.js";
 import { pipelineStep } from "../pipeline.js";
 import { TIcon } from "./icons.jsx";
 import { useOthersLeads, OthersLeads } from "./OthersLeads.jsx";
+import AddLead from "./AddLead.jsx";
 
 // The search box at the top of every page. It searches as you type and matches anything about a lead: name, phone (any
 // part of the number), business, city, state, language, source, email, owner, stage and TeleCRM's own fields.
@@ -16,6 +17,8 @@ export default function GlobalSearch() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
+  // what was typed when "Add as a new lead" was clicked; the add form is open while it is set
+  const [adding, setAdding] = useState(null);
   const box = useRef(null), input = useRef(null);
   useEffect(() => {
     const key = (e) => {
@@ -68,7 +71,8 @@ export default function GlobalSearch() {
   };
   const shown = results.slice(0, 8);
 
-  return (
+  // the add form sits outside the search box, so the box's own input styles do not reach its fields
+  return (<>
     <div className="gsearch" ref={box}>
       <TIcon name="search" className="gs-icon" />
       <input ref={input} type="search" value={q} placeholder="Search anything: name, phone, city, state, business…" aria-label="Search leads"
@@ -84,10 +88,12 @@ export default function GlobalSearch() {
             </button>
           ))}
           {!shown.length && !others.length && <p className="gs-none">No lead matches “{q.trim()}”.</p>}
+          {!shown.length && !others.length && <button type="button" className="gs-all" onClick={() => { setAdding(q.trim()); setOpen(false); }}>+ Add “{q.trim()}” as a new lead</button>}
           <OthersLeads leads={others} compact />
           <button type="button" className="gs-all" onClick={seeAll}>{results.length > shown.length ? `See all ${results.length >= 50 ? "50+" : results.length} results` : "Search deleted and blocked numbers too"}</button>
         </div>
       )}
     </div>
-  );
+    {adding != null && <AddLead typed={adding} onClose={() => setAdding(null)} onDone={(id) => { setAdding(null); setQ(""); location.hash = hashFor("/leads", { lead: id }); }} />}
+  </>);
 }

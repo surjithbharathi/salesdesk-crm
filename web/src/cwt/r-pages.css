@@ -56,8 +56,8 @@
 .cwt .r-dialog h2 { font-size: 18px; font-weight: 800; }
 .cwt .r-field { display: flex; flex-direction: column; gap: 6px; }
 .cwt .r-field > span { font-size: 12px; font-weight: 700; color: var(--r-muted); }
-.cwt .r-field input { height: 40px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--r-line-2); border-radius: 11px; background: var(--k-bg-ffffff, #fff); font: inherit; font-size: 13.5px; color: var(--r-ink); outline: 0; }
-.cwt .r-field input:focus { border-color: var(--r-blue); }
+.cwt .r-field input, .cwt .r-field select { height: 40px; padding: 0 12px; box-sizing: border-box; border: 1px solid var(--r-line-2); border-radius: 11px; background: var(--k-bg-ffffff, #fff); font: inherit; font-size: 13.5px; color: var(--r-ink); outline: 0; }
+.cwt .r-field input:focus, .cwt .r-field select:focus { border-color: var(--r-blue); }
 .cwt .r-dialog-acts { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---------- My Calls */
