@@ -72,7 +72,13 @@ const ops = {
   },
   async openCrm({ leadId }) {
     const base = await crmBase();
-    await chrome.tabs.create({ url: leadId ? `${base}/#/leads?lead=${encodeURIComponent(leadId)}` : `${base}/` });
+    const url = leadId ? `${base}/next/#/leads?lead=${encodeURIComponent(leadId)}` : `${base}/next/`;
+    // reuse an open CRM tab when there is one, so every "Open lead" does not add a tab
+    const [tab] = await chrome.tabs.query({ url: `${base}/*` }).catch(() => []);
+    if (tab) {
+      await chrome.tabs.update(tab.id, { url, active: true });
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    } else await chrome.tabs.create({ url });
     return { ok: true };
   },
 };

@@ -111,56 +111,51 @@ try {
   const type = async (node, text) => { await cdp("DOM.focus", { nodeId: node.nodeId }, s); await cdp("Input.insertText", { text }, s); };
   const shot = async (name) => { const { data } = await cdp("Page.captureScreenshot", { format: "png" }, s); await writeFile(join(out, name), Buffer.from(data, "base64")); };
 
+  const hover = async (node) => {
+    const { model } = await cdp("DOM.getBoxModel", { nodeId: node.nodeId }, s);
+    const q = model.content;
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 }, s);
+  };
+
+  // the ribbon: name, stage, owner, company, place and Open lead
   let text = await panelText();
-  check("panel shows the open chat's lead", text.includes("Ravi Test") && text.includes("Ravi Plastics") && text.includes("Send quotation") && text.includes("Wants 2 machines"), text.slice(0, 300));
-  await shot("ext-1-lead.png");
+  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("Owner:") && text.includes("Ravi Plastics") && text.includes("Coimbatore") && text.includes("Open lead"), text.slice(0, 300));
+  check("ribbon does not show the long panel", !text.includes("Save note") && !text.includes("History"));
+  await shot("ext-1-ribbon.png");
 
-  // add a note from the panel (a write from the extension origin)
-  await type(await find("TEXTAREA"), "Called from e2e: will visit Monday");
-  await click(await find("BUTTON", "Save note"));
-  await sleep(2500);
-  const after = await api("extension/lookup?phone=9812345678", "GET", null, cookie);
-  check("note saved through the panel", after.data.activities.some((a) => a.text === "Called from e2e: will visit Monday"));
-
-  // follow-up done
-  await click(await find("BUTTON", "Done"));
-  await sleep(2500);
-  const after2 = await api("extension/lookup?phone=9812345678", "GET", null, cookie);
-  check("follow-up marked done through the panel", after2.data.tasks.length === 0);
-
-  // click-to-call with no phone ready: a clear message, nothing dialled
-  await click(await find("BUTTON", "Call"));
-  await sleep(2500);
+  // hover shows the details card
+  await hover(await find("SPAN", "Ravi Test"));
+  await sleep(600);
   text = await panelText();
-  check("call without a ready phone explains what to do", text.includes("phone ready illa"), text.slice(0, 200));
-  await shot("ext-2-call.png");
+  check("hover shows lead details", text.includes("IndiaMART") && text.includes("Send quotation") && text.includes("Wants 2 machines"), text.slice(0, 400));
+  await shot("ext-2-hover.png");
+
+  // Open lead opens that lead in the CRM
+  await click(await find("BUTTON", "Open lead"));
+  await sleep(2000);
+  const tabs = (await cdp("Target.getTargets")).targetInfos.filter((t) => t.type === "page").map((t) => t.url);
+  check("Open lead opens the lead page in the CRM", tabs.some((u) => u === `${CRM}/next/#/leads?lead=${lead.data.id}`), tabs.join(" "));
+  await cdp("Target.activateTarget", { targetId });
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 600 }, s);
 
   // switch to an unknown number's chat
   await evaluate(`(() => { const m = document.querySelector("#main"); m.querySelector("header span").textContent = "+91 90000 11111"; m.querySelector("header span").title = "+91 90000 11111"; m.querySelector("[data-id]").setAttribute("data-id", "false_919000011111@c.us_3EB0BBB"); })()`);
   await sleep(3000);
   text = await panelText();
-  check("unknown number offers a new lead", text.includes("lead illa") && text.includes("Add as new lead"), text.slice(0, 200));
-  await type((await flat()).find((n) => n.inPanel && n.nodeName === "INPUT" && n.attributes.includes("Customer name")), "Suresh WhatsApp");
-  await click(await find("BUTTON", "Add as new lead"));
+  check("unknown number says not a lead and offers Add lead", text.includes("lead illa") && text.includes("Add lead"), text.slice(0, 200));
+  await shot("ext-3-not-lead.png");
+  await click(await find("BUTTON", "Add lead"));
   await sleep(3000);
   const made = await api("extension/lookup?phone=9000011111", "GET", null, cookie);
-  check("lead created from the panel", made.data.found && made.data.lead.name === "Suresh WhatsApp" && made.data.lead.source === "WhatsApp", JSON.stringify(made.data.lead || {}));
+  check("lead created from the ribbon (a write from the extension origin)", made.data.found && made.data.lead.source === "WhatsApp", JSON.stringify(made.data.lead || {}));
   text = await panelText();
-  check("panel then shows the new lead", text.includes("Suresh WhatsApp"));
+  check("ribbon then shows the new lead", text.includes("Open lead"), text.slice(0, 200));
 
-  // pipeline step through the select
-  const sel = (await flat()).find((n) => n.inPanel && n.nodeName === "SELECT");
-  const { object } = await cdp("DOM.resolveNode", { nodeId: sel.nodeId }, s);
-  await cdp("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function(){ this.value='Quotation Shared'; this.dispatchEvent(new Event('change')); }" }, s);
-  await sleep(2500);
-  const stepped = await api("extension/lookup?phone=9000011111", "GET", null, cookie);
-  check("pipeline step changed from the panel", stepped.data.lead.deal === "Quotation Shared", stepped.data.lead.deal);
-  await shot("ext-3-new-lead.png");
-
-  // a group chat
+  // a group chat hides the ribbon
   await evaluate(`document.querySelector("#main [data-id]").setAttribute("data-id", "false_120363000000@g.us_X"); document.querySelector("#main header span").textContent = "Dealers group"; document.querySelector("#main header span").title = "Dealers group";`);
   await sleep(2500);
-  check("group chat is recognised", (await panelText()).includes("group chat"));
+  text = await panelText();
+  check("group chat shows no ribbon", !text.includes("Open lead") && !text.includes("lead illa"), text.slice(0, 200));
 
   // popup page
   const pop = await cdp("Target.createTarget", { url: `chrome-extension://${extId}/popup.html` });
