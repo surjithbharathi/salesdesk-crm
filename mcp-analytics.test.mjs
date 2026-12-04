@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-12-04T12:00:00+05:30");
 const ago = (days, h = 0) => new Date(NOW - days * 86400000 - h * 3600000).toISOString();
 const ALL = ["leads:read", "reports:read", "insights:read", "leads:edit", "leads:assign", "tasks:write"];
 
-function fixture({ scopes = ALL, extraLeads = 0 } = {}) {
+function fixture({ scopes = ALL, extraLeads = 0, verdicts = null } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec("CREATE TABLE auth_accounts(user_id TEXT,role TEXT); INSERT INTO auth_accounts VALUES('owner','admin'); CREATE TABLE records(kind TEXT,id TEXT,body TEXT,PRIMARY KEY(kind,id));");
   db.exec("CREATE TABLE erp_docs(kind TEXT NOT NULL, name TEXT NOT NULL, phone TEXT, modified TEXT, body TEXT NOT NULL, PRIMARY KEY(kind, name)); CREATE TABLE marketplace_enquiries(source TEXT,id TEXT,at INTEGER,status TEXT,lead_id TEXT,body TEXT); CREATE TABLE blocked_numbers(phone TEXT PRIMARY KEY,name TEXT,by TEXT,at TEXT); CREATE TABLE call_ai_jobs(recording_id TEXT PRIMARY KEY, lead_id TEXT, status TEXT, body BLOB);");
@@ -66,7 +66,7 @@ function fixture({ scopes = ALL, extraLeads = 0 } = {}) {
   const identity = { user: { id: "owner", role: "admin" } };
   const integrations = createIntegrations({ db, all, get, put, stamp, validate, tx, log, bad: (m, s = 400) => { throw Object.assign(Error(m), { status: s }); } });
   const key = integrations.issue(identity, { name: "Claude", scopes: [...new Set(["leads:read", ...scopes])] });
-  const analytics = createMcpAnalytics({ db, all, get, put, tx, log, stamp, saveRecord, now: () => NOW,
+  const analytics = createMcpAnalytics({ db, all, get, put, tx, log, stamp, saveRecord, verdicts, now: () => NOW,
     deviceOwners: () => new Map(db.prepare("SELECT body FROM mobile_devices").all().map((r) => JSON.parse(r.body)).map((d) => [d.id, d.owner])),
     spokenOf: (id) => (id === "r1" ? { summary: "Customer asked 2 HP rotary price, wants delivery to Coimbatore", transcript: "rotary chekku 2 HP price enna" } : null),
     blockedNumbers: () => new Set(db.prepare("SELECT phone FROM blocked_numbers").all().map((r) => r.phone)) });
@@ -258,4 +258,61 @@ test("reports on 27,000 leads answer in under 3 seconds", async () => {
   await f.call("team_report", {});
   await f.call("leads_search", { query: "Bulk 26999" });
   assert.ok(Date.now() - t < 3000, `four more reports took ${Date.now() - t} ms`);
+});
+
+// verdicts as lead-verdict.mjs gives them: lead 1 genuine and won, lead 2 genuine but lost on price (rep chose another
+// reason), lead 4 not genuine (job seeker), lead 3 without a verdict
+function verdictStub() {
+  const map = new Map([
+    ["1", { by: "ai", quality: "genuine", notGenuineReason: "", blocker: "", lostReasonFromCalls: "", interest: "high", objections: ["delivery_time"], competitor: "", summary: "Bought a rotary chekku.", evidence: [{ recordingId: "r1", quote: "2 HP rotary price enna", verified: true }] }],
+    ["2", { by: "ai", quality: "genuine", notGenuineReason: "", blocker: "finance_loan", lostReasonFromCalls: "Finance Not Approved", interest: "medium", objections: ["price", "loan_finance"], competitor: "Kumar Engg", summary: "Loan was refused.", evidence: [{ recordingId: null, quote: "loan kidaikala", verified: false }] }],
+    ["4", { by: "ai", quality: "not_genuine", notGenuineReason: "job_seeker", blocker: "", lostReasonFromCalls: "No Need", interest: "none", objections: [], competitor: "", summary: "Asked for a job.", evidence: [] }],
+  ]);
+  const queued = [];
+  return { queued, verdicts: () => map, get: (id) => map.get(id) || null, state: (id) => (map.has(id) ? { status: "complete" } : null), enqueueMany: (ids) => queued.push(...ids),
+    status: () => ({ aiConfigured: true, queued: queued.length, complete: map.size, failed: 0, dailyLimit: 3000 }) };
+}
+
+test("lead_quality_report: genuine vs not genuine per source with reasons, coverage and cost per genuine lead", async () => {
+  const f = fixture({ verdicts: verdictStub() });
+  await f.call("spend_set", { source: "IndiaMART", month: "2026-12", amount: 30000, dryRun: false, confirmToken: (await f.call("spend_set", { source: "IndiaMART", month: "2026-12", amount: 30000 })).confirmToken });
+  const r = await f.call("lead_quality_report", { createdFrom: "2026-10-01" });
+  const g = Object.fromEntries(r.groups.map((x) => [x.sourceDetail, x]));
+  assert.equal(g["IndiaMART / Direct enquiry"].genuine, 1); assert.equal(g["IndiaMART / BuyLead"].blockers.finance_loan, 1);
+  assert.equal(g.Website.notGenuine, 1); assert.deepEqual(g.Website.notGenuineReasons, { job_seeker: 1 });
+  assert.equal(g["Google Ads"].withVerdict, 0); assert.equal(g["Google Ads"].coveragePct, 0);
+  assert.equal(r.totals.genuine, 2); assert.equal(r.totals.notGenuine, 1);
+  assert.equal(g["IndiaMART / BuyLead"].examples.finance_loan[0].quote, "loan kidaikala");
+  const bySource = await f.call("lead_quality_report", { createdFrom: "2026-10-01", groupBy: "source" });
+  const im = bySource.groups.find((x) => x.source === "IndiaMART");
+  assert.equal(im.spend, 30000); assert.equal(im.costPerGenuineLead, 15000);
+  // aiQuality works in leads_aggregate too
+  const agg = await f.call("leads_aggregate", { createdFrom: "2026-10-01", groupBy: "aiQuality" });
+  assert.deepEqual(Object.fromEntries(agg.groups.map((x) => [x.aiQuality, x.count])), { genuine: 2, not_genuine: 1, "(none)": 1 });
+  // the private verdict object never reaches a search row
+  assert.ok(!("_verdict" in (await f.call("leads_search", { leadIds: ["2"], fields: ["all"] })).leads[0]));
+});
+
+test("loss_analysis sets the reason from the calls beside the rep's reason; quotes need insights:read", async () => {
+  const f = fixture({ verdicts: verdictStub() });
+  const r = await f.call("loss_analysis", { createdFrom: "2026-10-01" });
+  assert.equal(r.lost, 1); assert.deepEqual(r.byCalls, { "Finance Not Approved": 1 }); assert.deepEqual(r.byRep, { "Price / Budget Issue": 1 });
+  assert.equal(r.agreementPct, 0); assert.equal(r.disagreements[0].leadId, "2"); assert.equal(r.disagreements[0].callsShow, "Finance Not Approved");
+  assert.deepEqual(r.competitors, { "Kumar Engg": 1 }); assert.equal(r.objections.loan_finance, 1);
+  const noInsights = fixture({ verdicts: verdictStub(), scopes: ["leads:read", "reports:read"] });
+  assert.equal((await noInsights.call("loss_analysis", { createdFrom: "2026-10-01" })).disagreements[0].quote, undefined);
+  const o = await f.call("objections_report", { createdFrom: "2026-10-01" });
+  assert.equal(o.leadsReadByAI, 3); assert.equal(o.objections.price, 1);
+  const one = await f.call("lead_verdict_get", { leadId: "2" });
+  assert.equal(one.verdict.blocker, "finance_loan"); assert.equal(one.repLostReason, "Price / Budget Issue");
+});
+
+test("verdicts_run queues only leads without a verdict, after a dry run", async () => {
+  const stub = verdictStub(), f = fixture({ verdicts: stub, scopes: [...ALL, "transcription:run"] });
+  const dry = await f.call("verdicts_run", { createdFrom: "2026-10-01" });
+  assert.equal(dry.wouldChange.toQueue, 1); assert.equal(dry.wouldChange.alreadyHaveVerdict, 3); assert.equal(stub.queued.length, 0);
+  const done = await f.call("verdicts_run", { createdFrom: "2026-10-01", dryRun: false, confirmToken: dry.confirmToken });
+  assert.equal(done.queued, 1); assert.deepEqual(stub.queued, ["3"]);
+  await assert.rejects(() => fixture({ verdicts: stub }).call("verdicts_run", {}), /scope/);
+  await assert.rejects(() => fixture().call("lead_verdict_get", { leadId: "1" }), /not set up/);
 });

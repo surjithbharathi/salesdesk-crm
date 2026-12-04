@@ -16,6 +16,7 @@ import { createCrmMcp, MCP_VERSION } from './crm-mcp.mjs';
 import { createMcpAccess } from './mcp-access.mjs';
 import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createCallAI } from './call-ai.mjs';
+import { createLeadVerdicts } from './lead-verdict.mjs';
 import { createErpnext } from "./erpnext.mjs";
 import { mergeLeads } from "./lead-merge.mjs";
 import { phoneParts, phoneKeyOf, assertUniqueLead, initializeLeadPhoneIndex } from "./lead-phone.mjs";
@@ -567,7 +568,10 @@ function permittedState(value,id){
   if(!id)return value;const calls=workspaceAccess.can(id,'calls.read'),messages=workspaceAccess.can(id,'messages.read');
   return {...value,mobileCalls:calls?value.mobileCalls:[],activities:(value.activities||[]).filter(a=>(calls||a.type!=='Call')&&(messages||a.type!=='Message')),messages:messages?value.messages:[],conversations:messages?value.conversations:[]};
 }
-const callAI = createCallAI({db,all,get,playback:mobile.playback,onLanguage:languageFromCall,keyPath:(process.env.CRM_DB || new URL('./data/crm.sqlite',import.meta.url).pathname)+'.ai-key'});
+let leadVerdicts = null;
+const callAI = createCallAI({db,all,get,playback:mobile.playback,onLanguage:languageFromCall,onComplete:(leadId)=>leadVerdicts?.enqueue(leadId,'call analysed'),keyPath:(process.env.CRM_DB || new URL('./data/crm.sqlite',import.meta.url).pathname)+'.ai-key'});
+// AI verdict per lead (genuine or not, what blocks the sale) for the MCP reports; uses the Call IQ model (lead-verdict.mjs)
+leadVerdicts = createLeadVerdicts({ db, all: (kind) => unalias(kind, all(kind)), get, callAI });
 // AI tasks (ai-tasks.mjs): what to do next, from calls made from now on and from missed calls and waiting leads
 const aiTasks = createAiTasks({ db, get, put, stamp, tx, iqConfig: () => callAI.iqConfig(), summariesSince: (ms) => callAI.summariesSince(ms),
   isAdmin: (id) => { try { return ["owner", "admin"].includes(workspaceAccess.profile(id).role); } catch { return false; } }, report: (m) => console.error(m) });
@@ -648,6 +652,7 @@ function saveRecord(kind, id, p, identity, via = "in the CRM") {
     );
     if (stepChanged && old.stage !== record.stage) note(record.id, "System", `Pipeline step changed: ${old.deal || "none"} → ${record.deal}`);
     if (old && record.lostReason && !old.lostReason) note(record.id, "System", `Lost reason: ${record.lostReason}`);
+    if (old && (old.disposition || "") !== (record.disposition || "") && ["Won", "Lost"].includes(record.disposition)) try { leadVerdicts?.enqueue(record.id, "lead " + record.disposition.toLowerCase()); } catch {}
     // a new owner is always written down with who made the change, so a lead that moved can be traced
     if (old && (old.owner || "") !== (record.owner || "")) {
       const who = (uid) => (uid && get("users", uid)?.name) || "nobody";
@@ -692,14 +697,15 @@ const mcpIdentity=owner=>({user:{id:owner,role:'admin'}});
 const mcpDeviceOwners = () => { const links = userLinks(); return new Map(db.prepare("SELECT body FROM mobile_devices").all().map((r) => JSON.parse(r.body)).map((d) => [d.id, links.get(d.owner) || d.owner])); };
 const erpVersion = db.prepare("SELECT count(*) AS n, COALESCE(max(modified),'') AS m FROM erp_docs");
 const mcpAnalytics = createMcpAnalytics({ db, all: (kind) => unalias(kind, all(kind)), get, put, tx, log, stamp, saveRecord, deviceOwners: mcpDeviceOwners,
-  spokenOf: (id) => callAI.spokenOf(id),
+  spokenOf: (id) => callAI.spokenOf(id), verdicts: leadVerdicts,
   blockedNumbers: () => new Set(db.prepare("SELECT phone FROM blocked_numbers").all().map((r) => r.phone)),
   version: () => { const e = erpVersion.get(); return stateVersions() + "|" + e.n + e.m + "|" + changeSeq() + "|" + userLinks().size; } });
 const crmMcp=createCrmMcp({db,authorize:mcpAccess.authorize,all,get,put,validate,tx,log,analytics:mcpAnalytics,
   authorizeOperation:(owner,tool)=>{
     const permission={lead_edit:'leads.write',lead_assign:'leads.write',daily_report:'reports.read',lead_insights:'calls.read',call_ai_get:'calls.read',transcription_process:'leads.write',
       leads_aggregate:'reports.read',funnel_get:'reports.read',source_roi:'reports.read',spend_list:'reports.read',team_report:'reports.read',call_stats:'reports.read',activities_list:'reports.read',
-      calls_list:'calls.read',transcripts_search:'calls.read',lead_update:'leads.write',leads_bulk_assign:'leads.write',note_add:'leads.write',lead_create:'leads.write',spend_set:'reports.read',followup_create:'tasks.write',followup_complete:'tasks.write'}[tool];
+      calls_list:'calls.read',transcripts_search:'calls.read',lead_update:'leads.write',leads_bulk_assign:'leads.write',note_add:'leads.write',lead_create:'leads.write',spend_set:'reports.read',followup_create:'tasks.write',followup_complete:'tasks.write',
+      lead_quality_report:'reports.read',loss_analysis:'reports.read',objections_report:'reports.read',lead_verdict_get:'calls.read',verdicts_run:'leads.write'}[tool];
     if(permission)workspaceAccess.requirePermission({user:{id:owner}},permission);
   },
   canTranscribe:()=>callAI.publicSettings().enabled,
