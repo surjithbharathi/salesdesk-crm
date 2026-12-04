@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Salesdesk for WhatsApp Web",
+  "short_name": "Salesdesk",
+  "version": "0.1.0",
+  "description": "Shows the Salesdesk lead of the open WhatsApp Web chat: details, history, follow-ups, notes, pipeline step and click-to-call through the Salesdesk phone app.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAng9POZtDFjqMQkrMIDJys7KKnWSzEHrAqptmc38zmEMKNuDh2j2NGpxBULH+ojvUgJCzATyeInff6bnvVqWwueeub46fxnfUWdMCuUWs4oTK35vwHc0qXTKasXoP8OFKkkhADebC7DCNMQA799T5g3iZrrkLu0NJv4vrl/sn+hdWrNaD6eCUqx/tXPR2Lbiz+tXr+/8Fhy3rytQaKPH1B5/JSfeLfqsfLec0WKLVumr1ay+kPcgMTvVuad/peLv9vWE7p/MWsmB0JH1hMG98r60e40GjglrDOg8CYihjqeMCtDjTkoHZvHP0fbb5M0u3jayuy3I4DEGYrT39hRoddwIDAQAB",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://salesdesk-crm.srv2101310.hstgr.cloud/*",
+    "https://web.whatsapp.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["shared.js", "whatsapp.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Salesdesk",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+  },
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" }
+}
