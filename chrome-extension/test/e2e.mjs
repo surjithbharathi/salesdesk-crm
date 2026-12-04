@@ -111,56 +111,114 @@ try {
   const type = async (node, text) => { await cdp("DOM.focus", { nodeId: node.nodeId }, s); await cdp("Input.insertText", { text }, s); };
   const shot = async (name) => { const { data } = await cdp("Page.captureScreenshot", { format: "png" }, s); await writeFile(join(out, name), Buffer.from(data, "base64")); };
 
+  const hover = async (node) => {
+    const { model } = await cdp("DOM.getBoxModel", { nodeId: node.nodeId }, s);
+    const q = model.content;
+    await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: (q[0] + q[4]) / 2, y: (q[1] + q[5]) / 2 }, s);
+  };
+
+  // the ribbon: name, stage, owner, company, place and Open lead
   let text = await panelText();
-  check("panel shows the open chat's lead", text.includes("Ravi Test") && text.includes("Ravi Plastics") && text.includes("Send quotation") && text.includes("Wants 2 machines"), text.slice(0, 300));
-  await shot("ext-1-lead.png");
+  check("ribbon shows the open chat's lead", text.includes("Ravi Test") && text.includes("New Lead") && text.includes("↗") && text.includes("1 follow-up"), text.slice(text.indexOf("Ravi Test") - 20, text.indexOf("Ravi Test") + 120));
+  check("ribbon does not show the long panel", !text.includes("Save note") && !text.includes("History"));
+  await shot("ext-1-ribbon.png");
 
-  // add a note from the panel (a write from the extension origin)
-  await type(await find("TEXTAREA"), "Called from e2e: will visit Monday");
-  await click(await find("BUTTON", "Save note"));
-  await sleep(2500);
-  const after = await api("extension/lookup?phone=9812345678", "GET", null, cookie);
-  check("note saved through the panel", after.data.activities.some((a) => a.text === "Called from e2e: will visit Monday"));
+  // hover shows the details card
+  await hover(await find("SPAN", "Ravi Test"));
+  await sleep(600);
+  text = await panelText();
+  check("hover shows lead details", text.includes("IndiaMART") && text.includes("Send quotation") && text.includes("Wants 2 machines"), text.slice(0, 400));
+  await shot("ext-2-hover.png");
 
-  // follow-up done
+  // Open lead opens that lead in the CRM
+  await click(await find("BUTTON", "↗"));
+  await sleep(2000);
+  const tabs = (await cdp("Target.getTargets")).targetInfos.filter((t) => t.type === "page").map((t) => t.url);
+  check("Open lead opens the lead page in the CRM", tabs.some((u) => u === `${CRM}/next/#/leads?lead=${lead.data.id}`), tabs.join(" "));
+  await cdp("Target.activateTarget", { targetId });
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 600 }, s);
+
+  // a click on the card opens the side panel: follow-ups, add follow-up, note
+  await click(await find("SPAN", "Ravi Test"));
+  await sleep(800);
+  text = await panelText();
+  check("click opens the side panel with follow-ups", text.includes("Call followups") && text.includes("Send quotation") && text.includes("Done"), text.slice(text.indexOf("Call followups"), text.indexOf("Call followups") + 120));
+  await shot("ext-5-side.png");
   await click(await find("BUTTON", "Done"));
   await sleep(2500);
-  const after2 = await api("extension/lookup?phone=9812345678", "GET", null, cookie);
-  check("follow-up marked done through the panel", after2.data.tasks.length === 0);
-
-  // click-to-call with no phone ready: a clear message, nothing dialled
-  await click(await find("BUTTON", "Call"));
+  check("follow-up done from the side panel", (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.tasks.length === 0);
+  await click(await find("BUTTON", "+ Add followup"));
+  await sleep(400);
+  await click(await find("BUTTON", "Save"));
   await sleep(2500);
-  text = await panelText();
-  check("call without a ready phone explains what to do", text.includes("phone ready illa"), text.slice(0, 200));
-  await shot("ext-2-call.png");
+  const fu = (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.tasks;
+  check("follow-up added from the side panel", fu.length === 1 && fu[0].title === "Call Ravi Test", JSON.stringify(fu));
+  await type(await find("TEXTAREA"), "Side panel note from e2e");
+  await click(await find("BUTTON", "Save note"));
+  await sleep(2500);
+  check("note saved from the side panel", (await api("extension/lookup?phone=9812345678", "GET", null, cookie)).data.activities.some((a) => a.text === "Side panel note from e2e"));
+  await shot("ext-6-side-after.png");
+  await click(await find("BUTTON", "▲"));
+  await sleep(500);
+  check("▲ closes the side panel", !(await panelText()).includes("Call followups"));
 
   // switch to an unknown number's chat
   await evaluate(`(() => { const m = document.querySelector("#main"); m.querySelector("header span").textContent = "+91 90000 11111"; m.querySelector("header span").title = "+91 90000 11111"; m.querySelector("[data-id]").setAttribute("data-id", "false_919000011111@c.us_3EB0BBB"); })()`);
   await sleep(3000);
   text = await panelText();
-  check("unknown number offers a new lead", text.includes("lead illa") && text.includes("Add as new lead"), text.slice(0, 200));
-  await type((await flat()).find((n) => n.inPanel && n.nodeName === "INPUT" && n.attributes.includes("Customer name")), "Suresh WhatsApp");
-  await click(await find("BUTTON", "Add as new lead"));
+  check("unknown number says not a lead and offers Add lead", text.includes("lead illa") && text.includes("Add lead"), text.slice(0, 200));
+  await shot("ext-3-not-lead.png");
+  await click(await find("BUTTON", "Add lead"));
   await sleep(3000);
   const made = await api("extension/lookup?phone=9000011111", "GET", null, cookie);
-  check("lead created from the panel", made.data.found && made.data.lead.name === "Suresh WhatsApp" && made.data.lead.source === "WhatsApp", JSON.stringify(made.data.lead || {}));
+  check("lead created from the ribbon (a write from the extension origin)", made.data.found && made.data.lead.source === "WhatsApp", JSON.stringify(made.data.lead || {}));
   text = await panelText();
-  check("panel then shows the new lead", text.includes("Suresh WhatsApp"));
+  check("ribbon then shows the new lead", text.includes("↗") && !text.includes("lead illa"));
 
-  // pipeline step through the select
-  const sel = (await flat()).find((n) => n.inPanel && n.nodeName === "SELECT");
-  const { object } = await cdp("DOM.resolveNode", { nodeId: sel.nodeId }, s);
-  await cdp("Runtime.callFunctionOn", { objectId: object.objectId, functionDeclaration: "function(){ this.value='Quotation Shared'; this.dispatchEvent(new Event('change')); }" }, s);
-  await sleep(2500);
-  const stepped = await api("extension/lookup?phone=9000011111", "GET", null, cookie);
-  check("pipeline step changed from the panel", stepped.data.lead.deal === "Quotation Shared", stepped.data.lead.deal);
-  await shot("ext-3-new-lead.png");
+  // fold to the small round button and back
+  await click(await find("BUTTON", "▲"));
+  await sleep(500);
+  text = await panelText();
+  check("fold shows only the small S button", !text.includes("↗") && !!(await find("BUTTON", "S")));
+  await shot("ext-4-folded.png");
+  await click(await find("BUTTON", "S"));
+  await sleep(500);
+  check("unfold shows the lead again", (await panelText()).includes("↗"));
 
-  // a group chat
+  // saved contacts: WhatsApp shows only a name and a "@lid" id; the number comes from WhatsApp's own IndexedDB
+  await evaluate(`new Promise((res) => { const r = indexedDB.open("model-storage", 5); r.onupgradeneeded = () => r.result.createObjectStore("contact", { keyPath: "id" });
+    r.onsuccess = () => { const t = r.result.transaction("contact", "readwrite"); const st = t.objectStore("contact");
+      st.put({ id: "98765432109876@lid", phoneNumber: "919812345678@c.us", name: "Ravi Saved" });
+      st.put({ id: "919000011111@c.us", name: "Suresh Saved", shortName: "Suresh" });
+      t.oncomplete = () => { r.result.close(); res(true); }; }; })`);
+  const openChat = (title, dataId) => evaluate(`(() => { const m = document.querySelector("#main"); m.querySelector("header span").textContent = ${JSON.stringify(title)}; m.querySelector("header span").title = ${JSON.stringify(title)}; m.querySelector("[data-id]").setAttribute("data-id", ${JSON.stringify(dataId)}); })()`);
+  await openChat("Ravi Saved", "false_98765432109876@lid_3EB0CCC");
+  let found = false;
+  for (let i = 0; i < 25 && !found; i++) { await sleep(1000); found = (await panelText()).includes("Ravi Test"); }
+  check("saved contact with a @lid id: number read from WhatsApp storage", found, (await panelText()).slice(-200));
+  await shot("ext-7-saved-contact.png");
+  await openChat("Suresh Saved", "false_11111111111111@lid_3EB0DDD");
+  found = false;
+  for (let i = 0; i < 10 && !found; i++) { await sleep(1000); const t = await panelText(); found = t.includes("+91 90000 11111") && t.includes("↗"); }
+  check("saved contact found by its saved name", found, (await panelText()).slice(-200));
+
+  // speed: switching chats shows the lead quickly
+  for (const [title, jid, label] of [["+91 98123 45678", "919812345678", "seen before"], ["+91 90000 11111", "919000011111", "seen before 2"]]) {
+    await openChat("Somebody else", "false_919999999999@c.us_3EB0EEE");
+    await sleep(1200);
+    const t0 = Date.now();
+    await openChat(title, `false_${jid}@c.us_3EB0FFF`);
+    let ok = false;
+    while (!ok && Date.now() - t0 < 5000) { await sleep(50); const t = await panelText(); ok = t.includes("↗") && !t.includes("check pannudhu"); }
+    const ms = Date.now() - t0;
+    check(`chat switch shows the lead in under 1 s (${label}: ${ms} ms)`, ok && ms < 1000);
+  }
+
+  // a group chat hides the ribbon
   await evaluate(`document.querySelector("#main [data-id]").setAttribute("data-id", "false_120363000000@g.us_X"); document.querySelector("#main header span").textContent = "Dealers group"; document.querySelector("#main header span").title = "Dealers group";`);
   await sleep(2500);
-  check("group chat is recognised", (await panelText()).includes("group chat"));
+  text = await panelText();
+  check("group chat shows no ribbon", !text.includes("↗") && !text.includes("lead illa"));
 
   // popup page
   const pop = await cdp("Target.createTarget", { url: `chrome-extension://${extId}/popup.html` });

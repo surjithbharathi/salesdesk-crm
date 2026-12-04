@@ -143,6 +143,7 @@ const all = (kind) =>
 // what the screens load at once: history brought in from another CRM (importedFrom) stays out, except open tasks, and is read
 // per lead when the lead is opened; otherwise a big import would make every page load download it all
 db.exec("CREATE INDEX IF NOT EXISTS activities_by_lead ON records(json_extract(body,'$.leadId')) WHERE kind='activities'");
+db.exec("CREATE INDEX IF NOT EXISTS tasks_by_lead ON records(json_extract(body,'$.leadId')) WHERE kind='tasks'");
 const stateAll = (kind) =>
   kind === "activities" ? cachedRows("state:activities", "activities", () => db.prepare("SELECT body FROM records WHERE kind='activities' AND json_extract(body,'$.importedFrom') IS NULL ORDER BY rowid DESC").all().map((r) => JSON.parse(r.body)))
   : kind === "tasks" ? db.prepare("SELECT body FROM records WHERE kind='tasks' AND (json_extract(body,'$.importedFrom') IS NULL OR json_extract(body,'$.status')<>'Done') ORDER BY rowid DESC").all().map((r) => JSON.parse(r.body))
@@ -1843,7 +1844,8 @@ const server = http.createServer(async (req, res) => {
           calls: !id || workspaceAccess.can(id, "calls.read"), messages: !id || workspaceAccess.can(id, "messages.read"),
           canCall: (l) => !l.archived && (!id || l.owner === id || !l.owner || !member),
         }, {
-          leadByKey: (key) => one(rows("SELECT body FROM records WHERE kind='leads' AND json_extract(body,'$.phoneKey')=? LIMIT 1", key)[0]),
+          // "<>''" lets SQLite use the partial unique_lead_mobile index instead of scanning every record
+          leadByKey: (key) => (key ? one(rows("SELECT body FROM records WHERE kind='leads' AND json_extract(body,'$.phoneKey')=? AND json_extract(body,'$.phoneKey')<>'' LIMIT 1", key)[0]) : null),
           lead: (leadId) => one(get("leads", leadId)),
           activities: (leadId) => rows("SELECT body FROM records WHERE kind='activities' AND json_extract(body,'$.leadId')=? ORDER BY rowid DESC LIMIT 200", leadId),
           tasks: (leadId) => unalias("tasks", rows("SELECT body FROM records WHERE kind='tasks' AND json_extract(body,'$.leadId')=?", leadId)),
