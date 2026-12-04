@@ -25,6 +25,9 @@ function start(key,{db,origin,port,mobilePort,master=false}){
   })();children.set(key,pending);pending.catch(()=>children.delete(key));return pending;
 }
 const master=await start('main',{db:dbPath,origin:mainOrigin,port:3102,mobilePort:3101,master:true});
+// the main CRM stopped (a crash or out of memory): every request would get 502 from here on, so stop the gateway too and let
+// Docker (restart: unless-stopped) start both again; a stop asked for by the container is quiet
+let stopping=false;master.child.on('exit',(code,signal)=>{if(stopping)return;console.error(`Main CRM stopped (${signal||code}); exiting so the container restarts`);process.exit(1);});
 const registry=new DatabaseSync(dbPath,{readOnly:true});registry.exec('PRAGMA busy_timeout=5000');
 const server=http.createServer(async(req,res)=>{
   try{
@@ -55,4 +58,4 @@ setInterval(()=>{
   const rows=registry.prepare('SELECT * FROM crm_workspaces').all();
   for(const row of rows){if(row.state!=='active'&&children.has(row.id))children.get(row.id).then(runtime=>runtime.child.kill('SIGTERM')).catch(()=>{});else if(row.state==='active'&&!children.has(row.id))void start(row.id,{db:join(dirname(dbPath),'workspaces',row.id,'crm.sqlite'),origin:'https://'+row.host}).catch(()=>{});}
 },5000).unref();
-for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{server.close();for(const pending of children.values())pending.then(runtime=>runtime.child.kill('SIGTERM')).catch(()=>{});setTimeout(()=>process.exit(0),3000).unref();});
+for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{stopping=true;server.close();for(const pending of children.values())pending.then(runtime=>runtime.child.kill('SIGTERM')).catch(()=>{});setTimeout(()=>process.exit(0),3000).unref();});
