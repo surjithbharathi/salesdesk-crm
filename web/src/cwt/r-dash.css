@@ -38,6 +38,11 @@
 .cwt .rd-kpi-accent { background: var(--r-blue-fill, var(--r-blue)); color: #fff; }
 .cwt .rd-kpi-accent .rd-kl, .cwt .rd-kpi-accent .rd-ks { color: #d3defa; }
 .cwt .rd-kpi-accent .rd-ks.light { font-weight: 700; color: #bff0cf; }
+/* Won card: leads and (owner only) the billed amount on one line */
+.cwt .rd-won-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 10px; white-space: normal; }
+.cwt .rd-won-amt { font-size: 20px; white-space: nowrap; }
+.cwt .rd-kpi-accent a.rd-won-link { display: block; font-weight: 700; color: #fff; text-decoration: underline; text-underline-offset: 2px; }
+.cwt .rd-kpi-accent a.rd-won-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 4px; }
 
 /* Coloured work-queue tiles */
 .cwt .rd-tiles { display: flex; gap: 12px; flex-wrap: wrap; }

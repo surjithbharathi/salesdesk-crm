@@ -21,6 +21,21 @@ const FUNNEL = [
 ];
 const interested = (l) => ["Opportunity", "Quotation given"].includes(l.stage) || (l.stage === "Closed" && l.disposition === "Won");
 
+// Won in the period: how many leads and, for the workspace owner only, the amount billed in ERPNext.
+// Admins and managers see the count. Won leads with no invoice yet are counted and linked, so they never pass as ₹0 orders.
+function WonKpi({ orders: o, owner, cmp }) {
+  const vs = change(o.n, o.before, { unit: "n", cmp });
+  return (
+    <div className="r-card rd-kpi rd-kpi-accent rd-won">
+      <p className="rd-kl">Won</p>
+      <p className="rd-kv rd-won-row"><span>{o.n} {o.n === 1 ? "lead" : "leads"}</span>{owner && <span className="rd-won-amt">₹{Math.round(o.value).toLocaleString("en-IN")}</span>}</p>
+      {owner && o.unbilled > 0
+        ? <a className="rd-ks rd-won-link" href={hashFor("/leads", { queue: "unbilled" })}>{o.unbilled} not billed in ERPNext yet →</a>
+        : <p className={`rd-ks ${vs.tone === "up" ? "light" : ""}`}>{vs.text}</p>}
+    </div>
+  );
+}
+
 export default function Dashboard({ meta }) {
   const crm = useCrm();
   const [period, setPeriod] = useState("today");
@@ -57,7 +72,9 @@ export default function Dashboard({ meta }) {
     };
     const won = (l) => l.disposition === "Won";
     const quotes = changed(QUOTE, r.from, r.to).length, quotesBefore = changed(QUOTE, r.prevFrom, r.prevTo).length;
-    const orders = changed(CLOSED, r.from, r.to, won);
+    const orders = changed(CLOSED, r.from, r.to, won), ordersBefore = changed(CLOSED, r.prevFrom, r.prevTo, won);
+    // the deal value is the ERPNext invoiced amount; a won lead without it is not billed yet
+    const worth = (list) => list.reduce((s, l) => s + (Number(l.value) || 0), 0);
 
     // Follow-ups past their time, now and at this time yesterday
     const doneAt = (t) => ms(t.completedAt || t.updatedAt);
@@ -112,7 +129,7 @@ export default function Dashboard({ meta }) {
       kpi: {
         leads: [newNow.length, newBefore.length], calls: [cur.length, before.length],
         rate: [share(conn(cur), cur.length), share(conn(before), before.length)], quotes: [quotes, quotesBefore],
-        late: [late.length, lateYesterday], orders: { n: orders.length, value: orders.reduce((s, l) => s + (Number(l.value) || 0), 0) },
+        late: [late.length, lateYesterday], orders: { n: orders.length, value: worth(orders), unbilled: orders.filter((l) => !(Number(l.value) > 0)).length, before: ordersBefore.length },
       },
       attention: { unassigned, late: late.length, worst: worst ? [crm.users.get(worst[0])?.name || "No owner", worst[1]] : null, waiting, idle },
     };
@@ -155,7 +172,7 @@ export default function Dashboard({ meta }) {
         <Kpi label="Quotations" value={k.quotes[0]} note={quoteChange.text} noteTone={quoteChange.tone} />
         <Kpi label="Late follow-ups" value={k.late[0]} tone={k.late[0] ? "red" : ""} noteTone={lateDiff > 0 ? "down" : lateDiff < 0 ? "up" : ""}
           note={lateDiff === 0 ? "same as yesterday" : `${Math.abs(lateDiff)} ${lateDiff > 0 ? "more" : "fewer"} than yesterday`} />
-        <Kpi accent label="Orders won" value={money(k.orders.value)} note={`${k.orders.n} ${k.orders.n === 1 ? "order" : "orders"}`} noteTone="light" />
+        <WonKpi orders={k.orders} owner={meta?.role === "owner"} cmp={d.r.cmp} />
       </div>
 
       <section className="rd-tiles" aria-label="Needs your attention">
