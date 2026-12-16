@@ -45,6 +45,8 @@ export function localDay() {
 
 // Changes go through the same rules as everywhere else in the CRM; the server answers with the updated lead.
 export const v2Send = (method, path, body = {}) => request("/api/kpi" + path, { method, body });
+// leads, quotations, won and (owner only) revenue per ad source (attribution.mjs)
+export const attributionFunnel = (from, to) => request("/api/attribution/funnel", { params: { from, to } });
 
 export function localMonths() {
   const first = new Date();

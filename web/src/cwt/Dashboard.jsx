@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
-import { v2, localDay } from "../api.js";
+import { v2, localDay, attributionFunnel } from "../api.js";
 import { useCrm } from "../crm.jsx";
 import { useLoad } from "../hooks.js";
 import { avClass, hashFor, initials } from "../format.js";
@@ -36,12 +36,51 @@ function WonKpi({ orders: o, owner, cmp }) {
   );
 }
 
+// Where leads really came from (ad source: Meta Ads, Google Ads, IndiaMART...): leads in the period, how many got a quotation and
+// were won, and for the owner the revenue billed to those customers by financial year (net of GST, ERPNext and Zoho Books).
+const rupees = (n) => "₹" + Math.round(n || 0).toLocaleString("en-IN");
+function AdFunnel({ load, owner, label }) {
+  const rows = load.data?.rows || [], fys = owner ? load.data?.financialYears || [] : [];
+  return (
+    <section className="r-card rd-panel rd-adf" aria-label="Lead funnel by ad source">
+      <div className="rd-card-head small"><h2>Where leads come from {label}</h2><span className="rd-hint">{owner ? "revenue: all sales by financial year, net of GST" : "leads → quotation → won"}</span></div>
+      {load.loading && !load.data ? <p className="rd-empty">Loading…</p>
+        : load.error ? <p className="rd-empty">Could not load: {load.error.message}</p>
+        : !rows.length ? <p className="rd-empty">No leads have an ad source yet.</p>
+        : (
+          <div className="rd-adf-wrap">
+            <table className="rd-adf-table">
+              <thead><tr><th scope="col">Ad source</th><th scope="col">Leads</th><th scope="col">Quotation</th><th scope="col">Won</th>{fys.map((fy) => <th key={fy} scope="col">Revenue FY {fy}</th>)}</tr></thead>
+              <tbody>
+                {rows.map((x) => (
+                  <tr key={x.adSource}>
+                    <th scope="row">{x.adSource}</th>
+                    <td>{x.leads.toLocaleString("en-IN")}</td>
+                    <td>{x.quotations.toLocaleString("en-IN")}{x.leads ? <em> · {Math.round((x.quotations / x.leads) * 100)}%</em> : null}</td>
+                    <td>{x.won.toLocaleString("en-IN")}{x.leads ? <em> · {Math.round((x.won / x.leads) * 1000) / 10}%</em> : null}</td>
+                    {fys.map((fy) => <td key={fy}>{x.revenue?.[fy] ? rupees(x.revenue[fy]) : "–"}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+    </section>
+  );
+}
+
 export default function Dashboard({ meta }) {
   const crm = useCrm();
   const [period, setPeriod] = useState("today");
   const [member, setMember] = useState("");
   const [more, setMore] = useState(false);
   const teamRef = useRef(null);
+  // leads, quotations, won and revenue per ad source, for the chosen period (server side: attribution.mjs)
+  const adFunnel = useLoad(() => {
+    if (!meta?.lead) return Promise.resolve(null);
+    const r = periodRange(period, Date.now());
+    return attributionFunnel(new Date(r.from).toISOString(), new Date(r.to).toISOString());
+  }, [meta?.lead, period]);
   // Daily calls goal of each person, as set on the Goals page
   const team = useLoad(() => (meta?.lead ? v2("/team", { ...localDay(), tz: -new Date().getTimezoneOffset() }) : Promise.resolve([])), [meta?.lead]);
 
@@ -223,6 +262,8 @@ export default function Dashboard({ meta }) {
           ) : <p className="rd-empty">No new leads in this period.</p>}
         </section>
       </div>
+
+      {meta?.lead && <AdFunnel load={adFunnel} owner={meta?.role === "owner"} label={period === "today" ? "today" : period === "week" ? "this week" : "this month"} />}
 
       <details className="r-card rd-more" open={more} onToggle={(e) => setMore(e.currentTarget.open)}>
         <summary>Phones, follow-ups by person, status report and My Dashboard</summary>

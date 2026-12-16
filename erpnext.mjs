@@ -337,5 +337,7 @@ export function createErpnext({ db, all, get, put, log, keyPath, checkUrl = publ
 
   const timer = setInterval(() => { void sync(); }, EVERY);
   timer.unref?.();
-  return { settings, save, test, sync, fillAddresses, forLead, customerFor, items, createQuotation, close: () => clearInterval(timer) };
+  // read-only GET for other modules (attribution revenue); only when connected
+  const read = (path) => { const s = raw(); if (!ready(s)) fail("ERPNext is not connected", 409); return api(path, {}, s); };
+  return { settings, save, test, sync, fillAddresses, forLead, customerFor, items, createQuotation, read, close: () => clearInterval(timer) };
 }

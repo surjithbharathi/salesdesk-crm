@@ -232,3 +232,13 @@
   .cwt .rd-state { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .cwt .rd-gtrack { width: 100%; }
 }
+
+/* Where leads come from: one row per ad source, numbers right-aligned; scrolls sideways on a phone */
+.cwt .rd-adf { margin-top: 14px; }
+.cwt .rd-adf-wrap { overflow-x: auto; }
+.cwt .rd-adf-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cwt .rd-adf-table th, .cwt .rd-adf-table td { padding: 8px 10px; border-bottom: 1px solid var(--r-line, #e6e8ec); text-align: right; white-space: nowrap; }
+.cwt .rd-adf-table th:first-child { text-align: left; font-weight: 700; }
+.cwt .rd-adf-table thead th { font-size: 12px; font-weight: 700; color: var(--r-muted); }
+.cwt .rd-adf-table td { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cwt .rd-adf-table em { font-style: normal; font-weight: 500; color: var(--r-muted); }

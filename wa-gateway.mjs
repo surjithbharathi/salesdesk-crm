@@ -48,7 +48,7 @@ const cleanName = (value) => {
   return /\p{L}/u.test(name) ? name : "";
 };
 
-export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, systemUser = "", checkUrl = publicHttps, fetchImpl = (...a) => globalThis.fetch(...a), now = () => Date.now() }) {
+export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, systemUser = "", onReferral = () => {}, checkUrl = publicHttps, fetchImpl = (...a) => globalThis.fetch(...a), now = () => Date.now() }) {
   db.exec("CREATE TABLE IF NOT EXISTS wagw_settings(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB)");
   let key;
   function secretKey() {
@@ -170,6 +170,7 @@ export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, sy
     if (isBlocked(db, phone)) return { ignored: "number is blocked in the CRM" };
     const text = String(d.text || "").slice(0, MAX_TEXT) || `[${String(d.kind || "message").slice(0, 30)}${d.has_file ? ", file in the gateway inbox" : ""}]`;
     const at = Number.isFinite(d.at) ? new Date(d.at * 1000).toISOString() : new Date(now()).toISOString();
+    const referralIn = !outgoing && d.referral && typeof d.referral === "object" ? d.referral : null;
     return tx(() => {
       let lead = leadFor(phone);
       let created = false;
@@ -177,7 +178,8 @@ export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, sy
         // our own reply never makes a lead: the customer's message, or whatever made them a lead, comes first
         if (outgoing || !s.createLeads) return { ignored: "no lead for this number" };
         const owner = s.numberOwners[d.phone_id] || s.defaultOwner || "";
-        lead = stamp({ name: cleanName(d.name) || phone, phone, company: "", email: "", source: "WhatsApp", stage: "New", owner, createdBy: systemUser });
+        // the first message (and Meta's ad referral, if the customer came from a Click-to-WhatsApp ad) decide the lead's ad source
+        lead = stamp({ name: cleanName(d.name) || phone, phone, company: "", email: "", source: "WhatsApp", stage: "New", owner, createdBy: systemUser, _firstMessage: { text: String(d.text || ""), referral: referralIn } });
         try {
           put("leads", lead);
         } catch (e) {
@@ -187,9 +189,10 @@ export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, sy
         created = true;
         log(lead.id, "System", `Lead created from WhatsApp${d.number_label ? ` on ${d.number_label}` : ""}`);
       }
-      const result = record(lead, { providerId: d.message_id, jid: phone, direction: outgoing ? "Outgoing" : "Incoming", kind: String(d.kind || "text").slice(0, 30), text, occurredAt: at, status: outgoing ? "Sent" : "Received", phoneId: String(d.phone_id || ""), numberLabel: String(d.number_label || ""), hasFile: Boolean(d.has_file) }, { phoneId: String(d.phone_id || ""), label: String(d.number_label || "") });
+      const result = record(lead, { ...(referralIn ? { referral: referralIn } : {}), providerId: d.message_id, jid: phone, direction: outgoing ? "Outgoing" : "Incoming", kind: String(d.kind || "text").slice(0, 30), text, occurredAt: at, status: outgoing ? "Sent" : "Received", phoneId: String(d.phone_id || ""), numberLabel: String(d.number_label || ""), hasFile: Boolean(d.has_file) }, { phoneId: String(d.phone_id || ""), label: String(d.number_label || "") });
       // a reply somebody typed in the WhatsApp app is the first real contact
       if (outgoing && !result.duplicate) markContacted({ get, put, log }, lead.id, "a WhatsApp message", at);
+      if (referralIn && !created && !result.duplicate) try { onReferral(lead.id, { text, referral: referralIn }); } catch { /* attribution must not lose a message */ }
       return { ...result, leadId: lead.id, created };
     });
   }
@@ -343,5 +346,5 @@ export function createWaGateway({ db, all, get, put, stamp, tx, log, keyPath, sy
     store(s);
     return { ok: true };
   }
-  return { settings, save, receive, send, sendSystem, history, test, startPairing, pair };
+  return { settings, save, receive, send, sendSystem, history, test, startPairing, pair, call };
 }

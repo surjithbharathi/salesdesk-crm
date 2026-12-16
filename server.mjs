@@ -18,6 +18,7 @@ import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createCallAI } from './call-ai.mjs';
 import { createLeadVerdicts } from './lead-verdict.mjs';
 import { createErpnext } from "./erpnext.mjs";
+import { createAttribution, guardLead } from "./attribution.mjs";
 import { mergeLeads } from "./lead-merge.mjs";
 import { phoneParts, phoneKeyOf, assertUniqueLead, initializeLeadPhoneIndex } from "./lead-phone.mjs";
 import { cleanState, cleanLanguage, withRegion, regionHints } from "./lead-region.mjs";
@@ -166,7 +167,8 @@ const put = (kind, v) => {
   return done;
 };
 const basePut = (kind, v) => {
-  if(kind === "leads"){Object.assign(v,phoneParts(v.phone)); const old=get("leads",v.id);if(!old||phoneKeyOf(old)!==phoneKeyOf(v))assertUniqueLead(all,v); }
+  // original_source / ad_source are set when a lead arrives and kept by every later save (attribution.mjs)
+  if(kind === "leads"){Object.assign(v,phoneParts(v.phone)); const old=get("leads",v.id);guardLead(v,old);if(!old||phoneKeyOf(old)!==phoneKeyOf(v))assertUniqueLead(all,v); }
   return db
     .prepare(
       "INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body",
@@ -577,7 +579,7 @@ const aiTasks = createAiTasks({ db, get, put, stamp, tx, iqConfig: () => callAI.
   isAdmin: (id) => { try { return ["owner", "admin"].includes(workspaceAccess.profile(id).role); } catch { return false; } }, report: (m) => console.error(m) });
 const smtpEmail=createSmtpEmail({db,keyPath:(process.env.CRM_DB||new URL('./data/crm.sqlite',import.meta.url).pathname)+'.smtp-key',origin:publicOrigin});
 // the one-way mirror of TeleCRM: it writes records directly (no per-lead uniqueness scan), the unique phone index still protects against duplicates
-const rawPut = (kind, v) => db.prepare("INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body").run(kind, v.id, JSON.stringify(v));
+const rawPut = (kind, v) => (kind === "leads" && guardLead(v, get("leads", v.id)), db.prepare("INSERT INTO records VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body").run(kind, v.id, JSON.stringify(v)));
 // IndiaMART and TradeIndia enquiries read into leads on a schedule
 // ERPNext quotations and invoices on leads (erpnext.mjs)
 const erpnext = createErpnext({ db, all, get, put, log, keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".erp-key", report: (m) => console.error(m) });
@@ -587,7 +589,12 @@ const salesmaxImport = createSalesmaxImport({ db, get, put: rawPut, tx, users: (
 try { const fixed = salesmaxImport.fixOwners(); if (fixed.leads) console.log(`Salesmax: ${fixed.leads} leads and ${fixed.tasks} follow-ups given their owner`); } catch (e) { console.error("Salesmax owners: " + e.message); }
 const telecrm = createTelecrmMirror({ db, all, get, put, rawPut, tx, attachRecording: (callId, bytes) => mobile.importRecording(callId, bytes), shareTwins: () => mobile.shareTwins(), keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".telecrm-key", log: (m) => console.error(m) });
 const indiamart = createIndiamartCalls({ db, all, get, put, stamp, tx, log, keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".indiamart-key", report: (m) => console.error(m) });
-const waGateway = createWaGateway({ db, all, get, put, stamp, tx, log, systemUser: process.env.CRM_OWNER_USER_ID || "", keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".wagw-key" });
+let attribution = null;
+const waGateway = createWaGateway({ db, all, get, put, stamp, tx, log, onReferral: (leadId, m) => attribution?.onWhatsApp(leadId, m), systemUser: process.env.CRM_OWNER_USER_ID || "", keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".wagw-key" });
+// where each lead came from (ad source) and what its customer bought, for reports and the MCP source_report (attribution.mjs)
+attribution = createAttribution({ db, all: (kind) => unalias(kind, all(kind)), get, tx, erpApi: (path) => erpnext.read(path), gatewayApi: (path) => waGateway.call(path), log: (m) => console.log(m) });
+// ERPNext revenue per customer is read again every night (and by the owner on demand)
+setInterval(() => { if (erpnext.settings().enabled) attribution.refreshErpnext().catch((e) => console.error("attribution revenue: " + e.message)); }, 24 * 3600000).unref();
 // WhatsApp-code and Devi ERP sign-in, for people who already have a login
 const signin = createSigninMethods({ db, getUser: (id) => get("users", id), users: () => all("users"), userAuth, waGateway, checkUrl: publicHttps, publicOrigin, keyPath: (process.env.CRM_DB || new URL("./data/crm.sqlite", import.meta.url).pathname) + ".signin-key", log: (event, detail) => console.log(JSON.stringify({ event, ...detail })) });
 const blocked = createBlockedNumbers(db);
@@ -697,7 +704,7 @@ const mcpIdentity=owner=>({user:{id:owner,role:'admin'}});
 const mcpDeviceOwners = () => { const links = userLinks(); return new Map(db.prepare("SELECT body FROM mobile_devices").all().map((r) => JSON.parse(r.body)).map((d) => [d.id, links.get(d.owner) || d.owner])); };
 const erpVersion = db.prepare("SELECT count(*) AS n, COALESCE(max(modified),'') AS m FROM erp_docs");
 const mcpAnalytics = createMcpAnalytics({ db, all: (kind) => unalias(kind, all(kind)), get, put, tx, log, stamp, saveRecord, deviceOwners: mcpDeviceOwners,
-  spokenOf: (id) => callAI.spokenOf(id), verdicts: leadVerdicts,
+  spokenOf: (id) => callAI.spokenOf(id), verdicts: leadVerdicts, attribution,
   blockedNumbers: () => new Set(db.prepare("SELECT phone FROM blocked_numbers").all().map((r) => r.phone)),
   version: () => { const e = erpVersion.get(); return stateVersions() + "|" + e.n + e.m + "|" + changeSeq() + "|" + userLinks().size; } });
 const crmMcp=createCrmMcp({db,authorize:mcpAccess.authorize,all,get,put,validate,tx,log,analytics:mcpAnalytics,
@@ -705,7 +712,8 @@ const crmMcp=createCrmMcp({db,authorize:mcpAccess.authorize,all,get,put,validate
     const permission={lead_edit:'leads.write',lead_assign:'leads.write',daily_report:'reports.read',lead_insights:'calls.read',call_ai_get:'calls.read',transcription_process:'leads.write',
       leads_aggregate:'reports.read',funnel_get:'reports.read',source_roi:'reports.read',spend_list:'reports.read',team_report:'reports.read',call_stats:'reports.read',activities_list:'reports.read',
       calls_list:'calls.read',transcripts_search:'calls.read',lead_update:'leads.write',leads_bulk_assign:'leads.write',note_add:'leads.write',lead_create:'leads.write',spend_set:'reports.read',followup_create:'tasks.write',followup_complete:'tasks.write',
-      lead_quality_report:'reports.read',loss_analysis:'reports.read',objections_report:'reports.read',lead_verdict_get:'calls.read',verdicts_run:'leads.write'}[tool];
+      lead_quality_report:'reports.read',loss_analysis:'reports.read',objections_report:'reports.read',lead_verdict_get:'calls.read',verdicts_run:'leads.write',
+      leads_export:'data.export',source_report:'reports.read',attribution_status:'reports.read',revenue_refresh_erpnext:'reports.read',attribution_backfill:'leads.write',revenue_import:'leads.write'}[tool];
     if(permission)workspaceAccess.requirePermission({user:{id:owner}},permission);
   },
   canTranscribe:()=>callAI.publicSettings().enabled,
@@ -1609,6 +1617,7 @@ const server = http.createServer(async (req, res) => {
           "/api/click-to-call/devices",
           "/api/notifications",
           "/api/extension/lookup",
+          "/api/attribution/funnel",
         ].includes(url.pathname) || /^\/api\/mobile\/recordings\/[a-f0-9-]{36}$/.test(url.pathname) || /^\/api\/leads\/[\w-]{1,80}\/history$/.test(url.pathname) || /^\/api\/erpnext\/lead\/[\w-]{1,80}(\/customer)?$/.test(url.pathname) || url.pathname === "/api/erpnext/items";
       const allowedWrite =
         (url.pathname === "/api/click-to-call/request" && req.method === "POST") ||
@@ -1641,6 +1650,21 @@ const server = http.createServer(async (req, res) => {
         send(200, waLead[2] === "send" ? await waGateway.send(waLead[1], input, identity?.user.id || "") : await waGateway.history(waLead[1]));
         return;
       }
+    }
+    // lead source attribution: the funnel for owners, admins and managers (rupees for the owner only); backfill and revenue for the owner
+    if (url.pathname.startsWith("/api/attribution/")) {
+      const role = identity ? workspaceAccess.profile(identity.user.id).role : "owner";
+      if (!["owner", "admin", "manager"].includes(role)) bad("Administrator required", 403);
+      const ownerOnly = () => { if (role !== "owner") bad("Only the workspace owner can do this", 403); };
+      if (url.pathname === "/api/attribution/funnel" && req.method === "GET") {
+        const f = attribution.funnel({ from: url.searchParams.get("from") || "", to: url.searchParams.get("to") || "" });
+        send(200, role === "owner" ? f : { ...f, rows: f.rows.map(({ revenue, revenueTotal, ...r }) => r), financialYears: [] });
+        return;
+      }
+      if (url.pathname === "/api/attribution/status" && req.method === "GET") { ownerOnly(); send(200, attribution.status()); return; }
+      if (url.pathname === "/api/attribution/backfill" && req.method === "POST") { ownerOnly(); sameOrigin(); const input = await body(req); send(200, await attribution.backfill({ dryRun: input.dryRun !== false })); return; }
+      if (url.pathname === "/api/attribution/revenue/erpnext" && req.method === "POST") { ownerOnly(); sameOrigin(); send(200, await attribution.refreshErpnext()); return; }
+      bad("Not found", 404);
     }
     // ERPNext: the connection is for administrators; a lead's quotes and invoices for whoever may work that lead
     if (url.pathname.startsWith("/api/erpnext/")) {

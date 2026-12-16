@@ -64,6 +64,7 @@ const str = { type: "string" }, bool = { type: "boolean" }, strOrList = { anyOf:
 const date = { type: "string", description: "YYYY-MM-DD (India time, inclusive) or ISO time" };
 const FILTERS = {
   source: { ...strOrList, description: "Lead source(s), e.g. IndiaMART, Website, WhatsApp, Phone call. See meta_get.sources" },
+  adSource: { ...strOrList, description: "Where the lead really came from: Meta Ads, Google Ads, WhatsApp Organic, IndiaMART, TradeIndia, Website, Inbound Call, Outgoing Call, Referral, Dealer, Unknown" },
   subSource: { ...strOrList, description: "IndiaMART: Direct enquiry, BuyLead, PNS call, Catalogue enquiry, WhatsApp enquiry. See meta_get.subSources" },
   stage: { ...strOrList, description: "Pipeline step or basic stage name(s); see meta_get.stages" },
   owner: { ...strOrList, description: "User id(s) from meta_get.users, or \"unassigned\"" },
@@ -81,8 +82,8 @@ const FILTER_KEYS = Object.keys(FILTERS);
 const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
 const page = { limit: { type: "integer", minimum: 1, maximum: 200 }, offset: { type: "integer", minimum: 0 } };
 const writeArgs = { dryRun: { type: "boolean", description: "Default true: show the change, save nothing. Repeat with dryRun:false and the confirmToken to save." }, confirmToken: str };
-const GROUPS = ["source", "subSource", "sourceDetail", "stage", "owner", "state", "city", "language", "productInterest", "day", "week", "month", "lostReason", "erpStatus", "aiQuality", "aiReason"];
-const VERDICT_GROUPS = ["sourceDetail", "source", "subSource", "month", "week", "productInterest", "state", "owner", "language"];
+const GROUPS = ["source", "adSource", "subSource", "sourceDetail", "stage", "owner", "state", "city", "language", "productInterest", "day", "week", "month", "lostReason", "erpStatus", "aiQuality", "aiReason"];
+const VERDICT_GROUPS = ["sourceDetail", "source", "adSource", "subSource", "month", "week", "productInterest", "state", "owner", "language"];
 const METRICS = ["count", "wonCount", "lostCount", "conversionRate", "avgFirstResponseMinutes", "medianFirstResponseMinutes", "uncontactedCount", "staleCount", "erpQuotedValue", "erpInvoicedValue"];
 
 // [name, description, scopes, inputSchema, write?]
@@ -129,11 +130,27 @@ export const ANALYTICS_TOOLS = [
   ["followup_complete", "Mark a follow-up done. Dry run first.", ["tasks:write"], obj({ taskId: str, result: { type: "string", maxLength: 500 }, ...writeArgs }, ["taskId"]), true],
   ["lead_create", "Add a lead by hand. The phone is checked first: an existing lead with that number is returned instead of a new one. Blocked numbers are refused. Language routing (workflows) runs as for any new lead. Dry run first.", ["leads:edit"],
     obj({ name: str, phone: str, company: str, city: str, state: str, language: str, source: str, productInterest: { type: "string", enum: PRODUCT_INTERESTS }, owner: str, note: { type: "string", maxLength: 4000 }, ...writeArgs }, ["name", "phone"]), true],
+  // lead source attribution (attribution.mjs)
+  ["leads_lookup_by_phones", "Find leads by up to 500 phone numbers in one call (matched on the last 10 digits). Each phone returns its leads with id, name, source, ad_source, ad_detail, stage, deal and createdAt; unmatched phones return an empty list.", ["leads:read"],
+    obj({ phones: { type: "array", items: { type: "string", maxLength: 40 }, minItems: 1, maxItems: 500 } }, ["phones"])],
+  ["leads_export", `Bulk export for analysis: up to 5000 leads a call as compact rows (columns once, then one array per lead), oldest first. filters take the leads_search filter names (no default date range). fields: any lead_search column, e.g. id, name, phone, source, originalSource, adSource, adDetail, stage, won, ownerName, createdAt, erpInvoicedValue. Pass next as cursor for the next page. ${UNTRUSTED}`, ["leads:read"],
+    obj({ fields: { type: "array", items: str, maxItems: 60 }, filters: obj({ ...FILTERS }), cursor: str, limit: { type: "integer", minimum: 1, maximum: 5000 }, maskPhones: bool })],
+  ["lead_activities", `Everything on one lead in time order: notes, calls, WhatsApp messages, stage changes, follow-ups and ERPNext documents (same as lead_timeline). ${UNTRUSTED}`, ["leads:read"], obj({ leadId: str, maskPhones: bool }, ["leadId"])],
+  ["lead_first_message", `The first message the customer sent on WhatsApp (by leadId or phone), with Meta's ad referral when the chat started from a Click-to-WhatsApp ad, and the lead's original_source, ad_source and ad_detail. ${UNTRUSTED}`, ["leads:read"],
+    obj({ leadId: str, phone: str })],
+  ["source_report", "Leads, quotations, won, conversion %, won deal value and revenue (net of GST, by financial year: ERPNext from FY 2026-27, Zoho Books FY 2025-26) per group. group_by: ad_source (default), source, owner or month. from/to filter leads by created date (YYYY-MM-DD); revenue is credited to the first lead of each customer by phone, whatever its date. Dealers count as Dealer.", ["leads:read", "reports:read"],
+    obj({ from: date, to: date, group_by: { type: "string", enum: ["ad_source", "source", "owner", "month"] } })],
+  ["attribution_status", "How many leads have an ad source yet, the revenue data loaded (per source and financial year) and the last backfill runs.", ["reports:read"], obj({})],
+  ["revenue_refresh_erpnext", "Read ERPNext again now: submitted sales invoices from FY 2026-27 (net of GST) per customer, with every phone of the customer (mobile, alternate mobile, contacts, addresses). Runs nightly by itself.", ["reports:read"], obj({ from: date })],
+  ["attribution_backfill", "Work out original_source, ad_source and ad_detail for every lead (source mapping, first WhatsApp message and Meta referral from the gateway since `since`, notes of Excel leads). The dry run (default) writes nothing and returns counts per ad source, unmapped source values and the note patterns that could not be read; confirm with dryRun:false and the confirmToken to save.", ["leads:edit"],
+    obj({ since: date, ...writeArgs }), true],
+  ["revenue_import", "Load one financial year of revenue from another books system (Zoho Books FY 2025-26): rows of {customer, name, phones[], amount (net of GST), invoices}. replace (default true) replaces that source and year. Dry run first.", ["leads:edit"],
+    obj({ src: { type: "string", pattern: "^[a-z]{2,20}$" }, fy: { type: "string", pattern: "^\\d{4}-\\d{2}$" }, replace: bool, rows: { type: "array", maxItems: 5000, items: obj({ customer: str, name: str, phones: { type: "array", items: str, maxItems: 20 }, amount: { type: "number" }, invoices: { type: "integer", minimum: 0 } }, ["customer", "amount"]) }, ...writeArgs }, ["src", "fy", "rows"]), true],
   ["spend_set", "Record marketing spend for one source and month (₹), e.g. IndiaMART subscription share or Google Ads bill; replaces that month's amount. Dry run first.", ["leads:edit"],
     obj({ source: str, month: { type: "string", pattern: "^\\d{4}-\\d{2}$" }, amount: { type: "number", minimum: 0, maximum: 100000000 }, note: { type: "string", maxLength: 300 }, ...writeArgs }, ["source", "month", "amount"]), true],
 ];
 
-export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveRecord, deviceOwners = () => new Map(), spokenOf = () => null, verdicts = null,
+export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveRecord, deviceOwners = () => new Map(), spokenOf = () => null, verdicts = null, attribution = null,
   blockedNumbers = () => new Set(), version = () => String(Math.random()), now = () => Date.now() }) {
   db.exec(`CREATE TABLE IF NOT EXISTS marketing_spend(source TEXT NOT NULL, month TEXT NOT NULL, amount REAL NOT NULL, note TEXT, by TEXT, at TEXT, PRIMARY KEY(source, month));
     CREATE TABLE IF NOT EXISTS mcp_audit(id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, user_id TEXT, key_id TEXT, tool TEXT NOT NULL, target TEXT, diff TEXT NOT NULL);
@@ -196,7 +213,7 @@ export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveReco
     const step = l.deal || "";
     return {
       id: l.id, name: l.name || "", company: l.company || "", phone: l.phone || "", city: l.city || m.city || q?.first?.city || "", state: l.state || "", probableState: l.probableState || undefined,
-      pincode: m.pincode || q?.first?.pincode || "", language: l.language || "", source: l.source || "", subSource: sub, sourceDetail: (l.source || "(none)") + (sub ? " / " + sub : ""),
+      pincode: m.pincode || q?.first?.pincode || "", language: l.language || "", source: l.source || "", originalSource: l.original_source || "", adSource: l.ad_source || "", adDetail: l.ad_detail || null, subSource: sub, sourceDetail: (l.source || "(none)") + (sub ? " / " + sub : ""),
       aiQuality: vd?.quality || "", aiReason: vd ? vd.notGenuineReason || vd.blocker || "" : "", aiInterest: vd?.interest || "", _verdict: vd || null,
       productInterest: l.productInterest || productCategory(product, m.category || q?.first?.category, message), productRaw: product, enquiryMessage: message.slice(0, 1500),
       indiamartQueryId: m.source === "indiamart" || /indiamart/i.test(l.source || "") ? m.id || q?.first?.id || "" : "", enquiries: q?.count || 0,
@@ -233,7 +250,7 @@ export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveReco
   }
   function filterRows(ctx, f) {
     const any = (v, k) => !k.length || k.some((x) => lower(x) === lower(v));
-    const src = list(f.source), sub = list(f.subSource), stg = list(f.stage), st = list(f.state), ci = list(f.city), la = list(f.language), pi = list(f.productInterest), tg = list(f.tags).map(lower);
+    const src = list(f.source), ads = list(f.adSource), sub = list(f.subSource), stg = list(f.stage), st = list(f.state), ci = list(f.city), la = list(f.language), pi = list(f.productInterest), tg = list(f.tags).map(lower);
     const own = f.owner == null ? null : new Set(ownerIds(ctx, f.owner));
     const range = (ms, a, b) => (a === undefined || ms >= a) && (b === undefined || ms <= b);
     const cF = edge(f.createdFrom, false, "createdFrom"), cT = edge(f.createdTo, true, "createdTo"), uF = edge(f.updatedFrom, false, "updatedFrom"), uT = edge(f.updatedTo, true, "updatedTo"), stale = edge(f.lastActivityBefore, false, "lastActivityBefore");
@@ -241,7 +258,7 @@ export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveReco
     const q = lower(f.query), qd = q.replace(/\D/g, "");
     return ctx.rows.filter((r) => {
       if (f.leadIds && !f.leadIds.includes(r.id)) return false;
-      if (!any(r.source, src) || !any(r.subSource, sub) || !any(r.state || r.probableState, st) || !any(r.city, ci) || !any(r.language, la) || !any(r.productInterest, pi)) return false;
+      if (!any(r.source, src) || !any(r.adSource, ads) || !any(r.subSource, sub) || !any(r.state || r.probableState, st) || !any(r.city, ci) || !any(r.language, la) || !any(r.productInterest, pi)) return false;
       if (stg.length && !stg.some((x) => lower(x) === lower(r.stage) || lower(x) === lower(r.basicStage))) return false;
       if (own && !own.has(r.owner)) return false;
       if (tg.length && !r.tags.some((x) => tg.includes(lower(x)))) return false;
@@ -259,7 +276,7 @@ export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveReco
     });
   }
   const rangeOf = (f) => ({ from: f.createdFrom ? iso(edge(f.createdFrom, false, "createdFrom")) : null, to: f.createdTo ? iso(edge(f.createdTo, true, "createdTo")) : null, defaulted: !!f._defaultRange });
-  const COMPACT = ["id", "name", "company", "phone", "city", "state", "source", "subSource", "productInterest", "ownerName", "stage", "createdAt", "lastActivityAt", "nextFollowupAt", "erpStatus"];
+  const COMPACT = ["id", "name", "company", "phone", "city", "state", "source", "adSource", "subSource", "productInterest", "ownerName", "stage", "createdAt", "lastActivityAt", "nextFollowupAt", "erpStatus"];
   function shape(r, fields, mask) {
     if (r._verdict !== undefined) { const { _verdict, ...rest } = r; r = rest; }
     const keys = fields?.includes("all") ? Object.keys(r).filter((k) => !k.startsWith("_")) : fields?.length ? fields : COMPACT;
@@ -738,6 +755,50 @@ export function createMcpAnalytics({ db, all, get, tx, log, put, stamp, saveReco
       case "loss_analysis": return lossReport(args, key);
       case "objections_report": return objectionsReport(args);
       case "lead_verdict_get": return verdictOf(args);
+      case "leads_lookup_by_phones": {
+        const by = new Map();
+        for (const l of all("leads")) { if (l.mergedInto) continue; const t = tail10(l.phone); if (!t) continue; let a = by.get(t); if (!a) by.set(t, (a = [])); a.push(l); }
+        return { results: args.phones.map((p) => ({ phone: p, leads: (by.get(tail10(p)) || []).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+          .map((l) => ({ id: l.id, name: l.name || "", source: l.source || "", original_source: l.original_source || "", ad_source: l.ad_source || "", ad_detail: l.ad_detail || null, stage: l.stage || "", deal: l.deal || "", disposition: l.disposition || "", createdAt: l.createdAt || "" })) })) };
+      }
+      case "leads_export": {
+        const ctx = context(), rows = filterRows(ctx, args.filters || {}).sort((a, b) => a._created - b._created || String(a.id).localeCompare(String(b.id)));
+        const start = Math.max(0, Number(args.cursor) || 0), limit = args.limit || 2000, slice = rows.slice(start, start + limit);
+        const cols = args.fields?.length ? args.fields : ["id", "name", "phone", "source", "originalSource", "adSource", "stage", "won", "ownerName", "createdAt", "erpInvoicedValue"];
+        return { total: rows.length, columns: cols, rows: slice.map((r) => cols.map((c) => (c === "phone" && args.maskPhones ? maskPhone(r.phone) : c.startsWith("_") ? null : r[c] ?? null))), next: start + limit < rows.length ? String(start + limit) : null };
+      }
+      case "lead_activities": return timeline({ leadId: args.leadId, maskPhones: args.maskPhones }, key);
+      case "lead_first_message": {
+        if (!args.leadId && !args.phone) fail("Give leadId or phone");
+        const t = tail10(args.phone), l = args.leadId ? leadOr404(args.leadId) : all("leads").filter((x) => !x.mergedInto && tail10(x.phone) === t).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))[0];
+        if (!l) fail("No lead with that phone", 404);
+        const first = all("messages").filter((m) => m.leadId === l.id && m.direction === "Incoming").sort((a, b) => String(a.occurredAt || a.createdAt).localeCompare(String(b.occurredAt || b.createdAt)))[0];
+        return { leadId: l.id, name: l.name || "", phone: l.phone || "", original_source: l.original_source || "", ad_source: l.ad_source || "", ad_detail: l.ad_detail || null,
+          firstMessage: first ? { text: first.text || "", at: first.occurredAt || first.createdAt, via: first.provider || "", number: first.numberLabel || "", referral: first.referral || null } : null,
+          telecrmQuery: l.telecrm?.fields?.query || undefined };
+      }
+      case "source_report": {
+        if (!attribution) fail("Attribution is not set up on this server", 503);
+        return attribution.sourceReport({ from: args.from, to: args.to, group_by: args.group_by || "ad_source", users: new Map(all("users").map((u) => [u.id, u])) });
+      }
+      case "attribution_status": if (!attribution) fail("Attribution is not set up on this server", 503); return attribution.status();
+      case "revenue_refresh_erpnext": if (!attribution) fail("Attribution is not set up on this server", 503); return attribution.refreshErpnext(args.from ? { from: args.from } : {});
+      case "attribution_backfill": {
+        if (!attribution) fail("Attribution is not set up on this server", 503);
+        // the token binds the confirm to this key, these arguments and the records as they were at the dry run
+        const clean = { since: args.since || "2026-11-01" }, token = digest({ tool: name, args: clean, key: key.id, v: version() });
+        if (args.dryRun !== false) return attribution.backfill({ dryRun: true, since: clean.since }).then((r) => ({ ...r, confirmToken: token, next: "Show this summary to the owner. To save it, call attribution_backfill again with the same since, dryRun:false and confirmToken." }));
+        if (args.confirmToken !== token) fail("Confirm with the token from a dry run of exactly these arguments", 409, "Leads changed since the dry run, or the arguments differ. Run the dry run again.");
+        return attribution.backfill({ dryRun: false, since: clean.since }).then((r) => { audit(key, name, "all leads", { written: r.written, byAdSource: r.byAdSource }); return r; });
+      }
+      case "revenue_import": {
+        if (!attribution) fail("Attribution is not set up on this server", 503);
+        const clean = { src: args.src, fy: args.fy, replace: args.replace !== false, rows: args.rows }, token = digest({ tool: name, args: clean, key: key.id });
+        const preview = attribution.importRevenue({ ...clean, dryRun: true });
+        if (args.dryRun !== false) return { ...preview, confirmToken: token, next: "Call revenue_import again with the same arguments, dryRun:false and confirmToken to save." };
+        if (args.confirmToken !== token) fail("Confirm with the token from a dry run of exactly these arguments", 409);
+        const done = attribution.importRevenue({ ...clean, dryRun: false }); audit(key, name, `${clean.src} ${clean.fy}`, { rows: done.rows, total: done.total }); return done;
+      }
       case "verdicts_run": {
         if (!verdicts) fail("Lead verdicts are not set up on this server", 503);
         const ctx = context(), f = args.leadIds || args.query ? args : defaultRange(args), max = args.max || 500;

@@ -80,6 +80,7 @@ export function createCrmMcp({ db, authorize, all, get, put, validate, tx, log, 
   canTranscribe = false, readRecording = () => ({status:'unavailable'}), authorizeOperation = () => {}, callOwner = () => '', now = () => Date.now() }) {
   // the analytics and assistant tools (mcp-analytics.mjs) confirm writes with a dry-run token instead of a browser approval
   const tools = [...definitions, ...(analytics?.tools || []).map(([n, d, sc, schema, write]) => [n, d, sc, schema, write ? "confirm" : false])];
+  const writeLimits = new Map();
   db.exec(`CREATE TABLE IF NOT EXISTS mcp_approvals(id TEXT PRIMARY KEY,key_id TEXT NOT NULL,tool TEXT NOT NULL,args TEXT NOT NULL,digest TEXT NOT NULL,expires INTEGER NOT NULL,approved INTEGER NOT NULL DEFAULT 0,used INTEGER NOT NULL DEFAULT 0)`);
   const admin = identity => {
     if (!identity || db.prepare('SELECT role FROM auth_accounts WHERE user_id=?').get(identity.user.id)?.role !== 'admin' || !get('users', identity.user.id)?.active) fail('Workspace administrator required', 403);
@@ -149,6 +150,8 @@ export function createCrmMcp({ db, authorize, all, get, put, validate, tx, log, 
     const scopes = JSON.parse(key.scopes);
     if (definition[2].some(scope => !scopes.includes(scope))) fail('MCP scope denied: needs ' + definition[2].join(', '), 403, 'Reconnect with the permissions this tool needs');
     args = argsOf(definition[3], args || {});
+    // reads are limited only per request (mcp-access.mjs, 900 a minute); tools that change data, 60 a minute per connection
+    if (definition[4]) { const w = Math.floor(now() / 60000), e = writeLimits.get(key.id); if (e?.w === w) { if (e.n++ >= 60) fail('MCP write limit reached: 60 changes a minute per connection', 429, 'Wait a minute'); } else writeLimits.set(key.id, { w, n: 1 }); }
     if (definition[4] === true) { const pending = approval(key, name, args); if (pending) return pending; }
     if (definition[4] !== true && analytics?.tools.some(d => d[0] === name)) return analytics.run(name, args, key);
     if (name === 'leads_list') {
