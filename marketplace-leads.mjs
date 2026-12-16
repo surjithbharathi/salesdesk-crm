@@ -23,6 +23,7 @@ import { dirname } from "node:path";
 import { phoneParts, phoneKeyOf } from "./lead-phone.mjs";
 import { cleanState, withRegion } from "./lead-region.mjs";
 import { isBlocked } from "./blocked-numbers.mjs";
+import { productCategory } from "./mcp-analytics.mjs";
 
 const DAY = 86400000, IST = 19800000, MIN = 60000;
 const IM_BASE = "https://mapi.indiamart.com/wservce/crm/crmListing/v2/";
@@ -77,6 +78,17 @@ function mobileOf(raw, country) {
 }
 
 // What one enquiry says, the same way for both sites.
+// the enquiry's own words kept on the lead (marketplace.*) so reports read them without the enquiry table:
+// product, category, message, city, state, the IndiaMART code (W, B, P…) and when the enquiry came in
+export function enquiryFields(q) {
+  const out = {};
+  for (const k of ["product", "category", "city", "state", "code"]) if (q[k]) out[k] = String(q[k]);
+  const said = [q.subject && q.subject !== q.product && !/^requirement for /i.test(q.subject) ? q.subject : "", q.message].filter(Boolean).join("\n");
+  if (said) out.message = said.slice(0, 1500);
+  if (q.at) out.receivedAt = new Date(q.at).toISOString();
+  return out;
+}
+
 export function readIndiamart(r) {
   const type = String(r.QUERY_TYPE || "").toUpperCase();
   const country = pick(r, "SENDER_COUNTRY_ISO");
@@ -277,7 +289,8 @@ export function createMarketplaceLeads({ db, all, get, put, stamp, tx, log, keyP
         } else {
           let made = stamp({ name: q.name || q.company || q.phone || q.email, phone: q.phone, email: q.email, company: q.company, city: q.city, state: q.state ? cleanState(q.state) : "",
             source: label, stage: "New", owner, createdBy: owner, ...(q.product ? { product: q.product } : {}), ...(q.language ? { language: q.language } : {}), lastEnquiryAt: at,
-            marketplace: { source, id: q.id, type: q.type, ...(q.pincode ? { pincode: q.pincode } : {}), ...(q.address ? { address: q.address } : {}) } });
+            ...((q.product || q.message) ? { productInterest: productCategory(q.product, q.category, q.message) } : {}),
+            marketplace: { source, id: q.id, type: q.type, ...enquiryFields(q), ...(q.pincode ? { pincode: q.pincode } : {}), ...(q.address ? { address: q.address } : {}) } });
           made = withRegion(made) || made;
           put("leads", made);
           log(made.id, "Note", `${head}${said ? "\n" + said : ""}`, { integrationSource: source, marketplaceId: q.id, buyLead: enquiryDetails(q, source) });

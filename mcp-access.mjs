@@ -15,9 +15,10 @@ export function createMcpAccess({db,get,now=()=>Date.now(),canAdmin=()=>true}){
       return {id,token,expires};
     },
     revoke(identity,id){admin(identity.user.id);db.prepare('UPDATE crm_mcp_keys SET revoked=1 WHERE id=?').run(id);return {revoked:true};},
-    authorize(header){const token=/^Bearer (sdmcp_[A-Za-z0-9_-]{43})$/.exec(header||'')?.[1];if(!token)fail('MCP bearer token required',401);
+    // count=false: the same request checked again inside the MCP handler is not counted twice against the limit
+    authorize(header,count=true){const token=/^Bearer (sdmcp_[A-Za-z0-9_-]{43})$/.exec(header||'')?.[1];if(!token)fail('MCP bearer token required',401);
       const key=db.prepare('SELECT * FROM crm_mcp_keys WHERE hash=?').get(digest(token));if(!key||key.revoked||key.expires<=now())fail('MCP token expired or revoked',401);admin(key.owner);
-      const window=Math.floor(now()/60000),entry=limits.get(key.id);if(entry?.window===window){if(entry.count++>=120)fail('MCP rate limit reached',429);}else limits.set(key.id,{window,count:1});
+      if(count){const window=Math.floor(now()/60000),entry=limits.get(key.id);if(entry?.window===window){if(entry.count++>=60)fail('MCP rate limit reached: 60 requests a minute per connection',429);}else limits.set(key.id,{window,count:1});}
       return key;
     }
   };

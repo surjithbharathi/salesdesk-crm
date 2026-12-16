@@ -12,10 +12,11 @@ import { fileURLToPath } from "node:url";
 import http from "node:http";
 import {createWorkspaceAccess} from './workspace-access.mjs';
 import {createWorkspaceRegistry} from './workspace-registry.mjs';
-import { createCrmMcp } from './crm-mcp.mjs';
+import { createCrmMcp, MCP_VERSION } from './crm-mcp.mjs';
 import { createMcpAccess } from './mcp-access.mjs';
 import { createMcpOAuth } from './mcp-oauth.mjs';
 import { createCallAI } from './call-ai.mjs';
+import { createLeadVerdicts } from './lead-verdict.mjs';
 import { createErpnext } from "./erpnext.mjs";
 import { mergeLeads } from "./lead-merge.mjs";
 import { phoneParts, phoneKeyOf, assertUniqueLead, initializeLeadPhoneIndex } from "./lead-phone.mjs";
@@ -34,6 +35,7 @@ import { encryptedAuth } from "./whatsapp-auth.mjs";
 import { createWhatsApp, phoneDigits } from "./whatsapp.mjs";
 import { createMobileSync, MAX_AUDIO } from "./mobile-sync.mjs";
 import { PIPELINE } from "./pipeline.mjs";
+import { PRODUCT_INTERESTS, createMcpAnalytics } from "./mcp-analytics.mjs";
 import { createUserAuth } from "./user-auth.mjs";
 import { scopedState, visibleTo, othersLeads } from "./user-scope.mjs";
 import { lookupPhone, extensionOrigins } from "./extension-lookup.mjs";
@@ -337,6 +339,15 @@ function validate(kind, p, old = {}) {
         v.disposition = step.disposition;
       }
     } else if (old.stage !== undefined && v.stage !== old.stage) v.deal = "";
+    // labels and the product category the assistant (MCP) and the screens can set; the category list is in mcp-analytics.mjs
+    if (Object.hasOwn(p, "tags")) {
+      if (!Array.isArray(p.tags) || p.tags.length > 20 || p.tags.some((t) => typeof t !== "string" || !t.trim() || t.length > 40)) bad("Tags: up to 20 labels of 1–40 characters");
+      v.tags = [...new Set(p.tags.map((t) => t.trim()))];
+    }
+    if (Object.hasOwn(p, "productInterest")) {
+      if (p.productInterest !== "" && !PRODUCT_INTERESTS.includes(p.productInterest)) bad("productInterest must be one of: " + PRODUCT_INTERESTS.join(", "));
+      v.productInterest = p.productInterest;
+    }
     // closing a lead as Lost needs the reason, given with that same change (imports of new leads are left alone)
     s("lostReason", 200);
     const lostNow = v.disposition === "Lost" || v.deal === "Lost";
@@ -557,7 +568,10 @@ function permittedState(value,id){
   if(!id)return value;const calls=workspaceAccess.can(id,'calls.read'),messages=workspaceAccess.can(id,'messages.read');
   return {...value,mobileCalls:calls?value.mobileCalls:[],activities:(value.activities||[]).filter(a=>(calls||a.type!=='Call')&&(messages||a.type!=='Message')),messages:messages?value.messages:[],conversations:messages?value.conversations:[]};
 }
-const callAI = createCallAI({db,all,get,playback:mobile.playback,onLanguage:languageFromCall,keyPath:(process.env.CRM_DB || new URL('./data/crm.sqlite',import.meta.url).pathname)+'.ai-key'});
+let leadVerdicts = null;
+const callAI = createCallAI({db,all,get,playback:mobile.playback,onLanguage:languageFromCall,onComplete:(leadId)=>leadVerdicts?.enqueue(leadId,'call analysed'),keyPath:(process.env.CRM_DB || new URL('./data/crm.sqlite',import.meta.url).pathname)+'.ai-key'});
+// AI verdict per lead (genuine or not, what blocks the sale) for the MCP reports; uses the Call IQ model (lead-verdict.mjs)
+leadVerdicts = createLeadVerdicts({ db, all: (kind) => unalias(kind, all(kind)), get, callAI });
 // AI tasks (ai-tasks.mjs): what to do next, from calls made from now on and from missed calls and waiting leads
 const aiTasks = createAiTasks({ db, get, put, stamp, tx, iqConfig: () => callAI.iqConfig(), summariesSince: (ms) => callAI.summariesSince(ms),
   isAdmin: (id) => { try { return ["owner", "admin"].includes(workspaceAccess.profile(id).role); } catch { return false; } }, report: (m) => console.error(m) });
@@ -594,12 +608,104 @@ function deleteLead(id, { block = false, by = "" } = {}) {
     return { deleted: true, name: lead.name, records: removed, recordings: audio.length, blocked: blockedNumber };
   });
 }
+// saves a lead, task, deal, payment or conversation and writes the same history lines and events as the screens do;
+// the API route and the MCP assistant tools (via "through Claude (MCP)") both use it. Call inside tx().
+function saveRecord(kind, id, p, identity, via = "in the CRM") {
+  // history lines name who did it, so a team review can count only attributed work
+  const note = (leadId, type, text) => log(leadId, type, text, identity?.user?.id ? { userId: identity.user.id } : {});
+  const old = id ? get(kind, id) : null;
+  if (id && !old) bad("Record not found", 404);
+  const v = validate(kind, p, old || {}),
+    record = id ? { ...v, updatedAt: now() } : stamp(v);
+  if (kind === "leads" && !id) record.firstTouchAt = null;
+  put(kind, record);
+  const eventId = randomUUID();
+  const event = (trigger, leadId = record.leadId) =>
+    extensions.onEvent(trigger, { leadId, eventId });
+  if (kind === "leads") {
+    if (!old) event("Lead created", record.id);
+    if (record.owner && record.owner !== old?.owner) event("Lead assigned", record.id);
+    if (record.repeat && !old?.repeat) event("Repeat enquiry", record.id);
+    if (record.stage === "Closed" && old?.stage !== "Closed") event("Lead closed", record.id);
+  }
+  if (kind === "tasks" && !old) event("Task created");
+  if (kind === "tasks" && record.status === "Done" && old?.status !== "Done")
+    event("Task completed");
+  if (kind === "deals" && record.stage !== old?.stage) event("Deal stage changed");
+  if (kind === "payments" && !old)
+    event("Payment received", get("deals", record.dealId)?.leadId);
+  if (kind === "conversations" && !old) event("Conversation opened");
+  if (kind === "conversations" && record.status === "Resolved" && old?.status !== "Resolved")
+    event("Conversation resolved");
+  if (kind === "leads") {
+    const stepChanged = old && (old.deal || "") !== (record.deal || "") && record.deal;
+    note(
+      record.id,
+      "System",
+      old && old.stage !== record.stage
+        ? `Lead stage changed: ${old.stage} → ${record.stage}`
+        : stepChanged
+          ? `Pipeline step changed: ${old.deal || "none"} → ${record.deal}`
+          : old
+            ? "Lead details updated"
+            : "Lead created",
+    );
+    if (stepChanged && old.stage !== record.stage) note(record.id, "System", `Pipeline step changed: ${old.deal || "none"} → ${record.deal}`);
+    if (old && record.lostReason && !old.lostReason) note(record.id, "System", `Lost reason: ${record.lostReason}`);
+    if (old && (old.disposition || "") !== (record.disposition || "") && ["Won", "Lost"].includes(record.disposition)) try { leadVerdicts?.enqueue(record.id, "lead " + record.disposition.toLowerCase()); } catch {}
+    // a new owner is always written down with who made the change, so a lead that moved can be traced
+    if (old && (old.owner || "") !== (record.owner || "")) {
+      const who = (uid) => (uid && get("users", uid)?.name) || "nobody";
+      note(record.id, "System", `Owner changed: ${who(old.owner)} → ${who(record.owner)} · reason: changed by ${identity?.user?.name || "someone"} ${via}`);
+    }
+  }
+  if (kind === "tasks" && record.leadId)
+    note(
+      record.leadId,
+      "System",
+      `Task ${record.status === "Done" ? "completed" : old ? "updated" : "scheduled"}: ${record.title}`,
+    );
+  if (kind === "deals") {
+    note(record.leadId, "System", `Deal ${record.stage}: ${record.title}`);
+    for (const leadId of new Set([record.leadId, old?.leadId].filter(Boolean))) {
+      const l = get("leads", leadId),
+        related = all("deals").filter((d) => d.leadId === leadId),
+        previous = l.stage;
+      if (related.some((d) => !["Won", "Lost"].includes(d.stage))) {
+        l.stage = "Opportunity";
+        l.disposition = "";
+      } else if (related.length) {
+        l.stage = "Closed";
+        l.disposition = related.some((d) => d.stage === "Won") ? "Won" : "Lost";
+      } else {
+        l.stage = "Prospecting";
+        l.disposition = "";
+      }
+      if (l.stage !== previous) l.deal = "";
+      l.updatedAt = now();
+      put("leads", l);
+      if (l.stage === "Closed" && previous !== "Closed") event("Lead closed", leadId);
+    }
+  }
+  return record;
+}
 const mcpAccess=createMcpAccess({db,get,canAdmin:id=>workspaceAccess.can(id,'integrations.manage')});
-const mcpOAuth=createMcpOAuth({db,origin:publicOrigin||`http://localhost:${port}`,access:mcpAccess});
+const mcpOAuth=createMcpOAuth({db,origin:publicOrigin||`http://localhost:${port}`,aliases:aliasOrigins,access:mcpAccess});
+// the address a request came in on, when it is one of this CRM's own (for OAuth metadata on alias addresses)
+const requestOrigin=req=>{const o='https://'+String(req.headers.host||'');return [publicOrigin,...aliasOrigins].includes(o)?o:publicOrigin;};
 const mcpIdentity=owner=>({user:{id:owner,role:'admin'}});
-const crmMcp=createCrmMcp({db,authorize:mcpAccess.authorize,all,get,put,validate,tx,log,
+const mcpDeviceOwners = () => { const links = userLinks(); return new Map(db.prepare("SELECT body FROM mobile_devices").all().map((r) => JSON.parse(r.body)).map((d) => [d.id, links.get(d.owner) || d.owner])); };
+const erpVersion = db.prepare("SELECT count(*) AS n, COALESCE(max(modified),'') AS m FROM erp_docs");
+const mcpAnalytics = createMcpAnalytics({ db, all: (kind) => unalias(kind, all(kind)), get, put, tx, log, stamp, saveRecord, deviceOwners: mcpDeviceOwners,
+  spokenOf: (id) => callAI.spokenOf(id), verdicts: leadVerdicts,
+  blockedNumbers: () => new Set(db.prepare("SELECT phone FROM blocked_numbers").all().map((r) => r.phone)),
+  version: () => { const e = erpVersion.get(); return stateVersions() + "|" + e.n + e.m + "|" + changeSeq() + "|" + userLinks().size; } });
+const crmMcp=createCrmMcp({db,authorize:mcpAccess.authorize,all,get,put,validate,tx,log,analytics:mcpAnalytics,
   authorizeOperation:(owner,tool)=>{
-    const permission={lead_edit:'leads.write',lead_assign:'leads.write',daily_report:'reports.read',lead_insights:'calls.read',call_ai_get:'calls.read',transcription_process:'leads.write'}[tool];
+    const permission={lead_edit:'leads.write',lead_assign:'leads.write',daily_report:'reports.read',lead_insights:'calls.read',call_ai_get:'calls.read',transcription_process:'leads.write',
+      leads_aggregate:'reports.read',funnel_get:'reports.read',source_roi:'reports.read',spend_list:'reports.read',team_report:'reports.read',call_stats:'reports.read',activities_list:'reports.read',
+      calls_list:'calls.read',transcripts_search:'calls.read',lead_update:'leads.write',leads_bulk_assign:'leads.write',note_add:'leads.write',lead_create:'leads.write',spend_set:'reports.read',followup_create:'tasks.write',followup_complete:'tasks.write',
+      lead_quality_report:'reports.read',loss_analysis:'reports.read',objections_report:'reports.read',lead_verdict_get:'calls.read',verdicts_run:'leads.write'}[tool];
     if(permission)workspaceAccess.requirePermission({user:{id:owner}},permission);
   },
   canTranscribe:()=>callAI.publicSettings().enabled,
@@ -1169,8 +1275,8 @@ const server = http.createServer(async (req, res) => {
     if(url.pathname.startsWith('/.well-known/')){
       res.setHeader('Access-Control-Allow-Origin','*');
       if(!['GET','HEAD'].includes(req.method))bad('Method not allowed',405);
-      if(url.pathname==='/.well-known/oauth-authorization-server')send(200,mcpOAuth.metadata());
-      else if(['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(url.pathname))send(200,mcpOAuth.resourceMetadata());
+      if(url.pathname==='/.well-known/oauth-authorization-server')send(200,mcpOAuth.metadata(requestOrigin(req)));
+      else if(['/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'].includes(url.pathname))send(200,mcpOAuth.resourceMetadata(requestOrigin(req)));
       else bad('Not found',404);return;
     }
     if(url.pathname==='/oauth/register'||url.pathname==='/oauth/token'){
@@ -1189,7 +1295,7 @@ const server = http.createServer(async (req, res) => {
     }
     if(url.pathname==='/oauth/authorize'){
       if(req.method!=='GET')bad('Method not allowed',405);
-      res.writeHead(302,{Location:mcpOAuth.authorize(Object.fromEntries(url.searchParams))});res.end();return;
+      res.writeHead(302,{Location:mcpOAuth.authorize(Object.fromEntries(url.searchParams),requestOrigin(req))});res.end();return;
     }
     if (!["GET", "HEAD"].includes(req.method)) {
       if (req.headers.origin && !allowedOrigins.includes(req.headers.origin))
@@ -1198,9 +1304,14 @@ const server = http.createServer(async (req, res) => {
         bad("JSON content type required", 415);
     }
     const authRoute = url.pathname.startsWith("/api/auth/");
+    if(url.pathname==='/mcp/health'){
+      // for uptime checks and the connector: no sign-in, no data, only whether the CRM and its database answer
+      let dbOk=true;try{db.prepare('SELECT 1').get();}catch{dbOk=false;}
+      res.setHeader('Cache-Control','no-store');send(dbOk?200:503,{status:dbOk?'ok':'degraded',service:'salesdesk-mcp',version:MCP_VERSION,release:process.env.RELEASE_TAG||null,db:dbOk?'ok':'error',uptimeSeconds:Math.round(process.uptime()),time:new Date().toISOString()});return;
+    }
     if(url.pathname==='/mcp'){
       if(req.headers.origin&&!allowedOrigins.includes(req.headers.origin))bad('Origin refused',403);
-      try{mcpAccess.authorize(req.headers.authorization);}catch(error){res.setHeader('WWW-Authenticate',`Bearer realm="salesdesk-mcp", resource_metadata="${publicOrigin}/.well-known/oauth-protected-resource/mcp"`);throw error;}
+      try{mcpAccess.authorize(req.headers.authorization);}catch(error){res.setHeader('WWW-Authenticate',`Bearer realm="salesdesk-mcp", resource_metadata="${requestOrigin(req)}/.well-known/oauth-protected-resource/mcp"`);throw error;}
       if(req.method!=='POST'){res.setHeader('Allow','POST');bad('MCP uses POST JSON-RPC; SSE is not offered',405);}
       const result=await crmMcp.rpc(req.headers.authorization,await body(req),req.headers);
       if(result===null){res.writeHead(202);res.end();}else send(result.httpStatus||200,result);return;
@@ -1926,80 +2037,7 @@ const server = http.createServer(async (req, res) => {
           if (type === "Visit") extensions.onEvent("Visit recorded", { leadId, eventId: a.id });
           return a;
         }
-        const old = id ? get(kind, id) : null;
-        if (id && !old) bad("Record not found", 404);
-        const v = validate(kind, p, old || {}),
-          record = id ? { ...v, updatedAt: now() } : stamp(v);
-        if (kind === "leads" && !id) record.firstTouchAt = null;
-        put(kind, record);
-        const eventId = randomUUID();
-        const event = (trigger, leadId = record.leadId) =>
-          extensions.onEvent(trigger, { leadId, eventId });
-        if (kind === "leads") {
-          if (!old) event("Lead created", record.id);
-          if (record.owner && record.owner !== old?.owner) event("Lead assigned", record.id);
-          if (record.repeat && !old?.repeat) event("Repeat enquiry", record.id);
-          if (record.stage === "Closed" && old?.stage !== "Closed") event("Lead closed", record.id);
-        }
-        if (kind === "tasks" && !old) event("Task created");
-        if (kind === "tasks" && record.status === "Done" && old?.status !== "Done")
-          event("Task completed");
-        if (kind === "deals" && record.stage !== old?.stage) event("Deal stage changed");
-        if (kind === "payments" && !old)
-          event("Payment received", get("deals", record.dealId)?.leadId);
-        if (kind === "conversations" && !old) event("Conversation opened");
-        if (kind === "conversations" && record.status === "Resolved" && old?.status !== "Resolved")
-          event("Conversation resolved");
-        if (kind === "leads") {
-          const stepChanged = old && (old.deal || "") !== (record.deal || "") && record.deal;
-          log(
-            record.id,
-            "System",
-            old && old.stage !== record.stage
-              ? `Lead stage changed: ${old.stage} → ${record.stage}`
-              : stepChanged
-                ? `Pipeline step changed: ${old.deal || "none"} → ${record.deal}`
-                : old
-                  ? "Lead details updated"
-                  : "Lead created",
-          );
-          if (stepChanged && old.stage !== record.stage) log(record.id, "System", `Pipeline step changed: ${old.deal || "none"} → ${record.deal}`);
-          if (old && record.lostReason && !old.lostReason) log(record.id, "System", `Lost reason: ${record.lostReason}`);
-          // a new owner is always written down with who made the change, so a lead that moved can be traced
-          if (old && (old.owner || "") !== (record.owner || "")) {
-            const who = (uid) => (uid && get("users", uid)?.name) || "nobody";
-            log(record.id, "System", `Owner changed: ${who(old.owner)} → ${who(record.owner)} · reason: changed by ${identity?.user?.name || "someone"} in the CRM`);
-          }
-        }
-        if (kind === "tasks" && record.leadId)
-          log(
-            record.leadId,
-            "System",
-            `Task ${record.status === "Done" ? "completed" : old ? "updated" : "scheduled"}: ${record.title}`,
-          );
-        if (kind === "deals") {
-          log(record.leadId, "System", `Deal ${record.stage}: ${record.title}`);
-          for (const leadId of new Set([record.leadId, old?.leadId].filter(Boolean))) {
-            const l = get("leads", leadId),
-              related = all("deals").filter((d) => d.leadId === leadId),
-              previous = l.stage;
-            if (related.some((d) => !["Won", "Lost"].includes(d.stage))) {
-              l.stage = "Opportunity";
-              l.disposition = "";
-            } else if (related.length) {
-              l.stage = "Closed";
-              l.disposition = related.some((d) => d.stage === "Won") ? "Won" : "Lost";
-            } else {
-              l.stage = "Prospecting";
-              l.disposition = "";
-            }
-            if (l.stage !== previous) l.deal = "";
-            l.updatedAt = now();
-            put("leads", l);
-            if (l.stage === "Closed" && previous !== "Closed") event("Lead closed", leadId);
-          }
-        }
-        return record;
+        return saveRecord(kind, id, p, identity);
       });
       send(200, result);
       return;

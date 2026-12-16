@@ -3,7 +3,10 @@ const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});}
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const readScopes=['leads:read','reports:read','insights:read'];
 const allowed=[...readScopes,'leads:edit','leads:assign','transcription:run','tasks:write'];
-export function createMcpOAuth({db,origin,access,now=()=>Date.now()}){
+// aliases: the CRM's other addresses (PUBLIC_ALIASES). A connector added on any of them must see that address as its
+// resource and issuer, or claude.ai refuses the sign-in; tokens work on every address of the same CRM.
+export function createMcpOAuth({db,origin,aliases=[],access,now=()=>Date.now()}){
+  const origins=[origin,...aliases.filter(a=>a&&a!==origin)],resources=new Set(origins.map(o=>o+'/mcp')),base=o=>origins.includes(o)?o:origin;
   db.exec('CREATE TABLE IF NOT EXISTS mcp_oauth_clients(id TEXT PRIMARY KEY,body TEXT);CREATE TABLE IF NOT EXISTS mcp_oauth_requests(id TEXT PRIMARY KEY,body TEXT,expires INTEGER,used INTEGER DEFAULT 0);CREATE TABLE IF NOT EXISTS mcp_oauth_codes(hash TEXT PRIMARY KEY,body TEXT,expires INTEGER,used INTEGER DEFAULT 0)');
   db.exec('CREATE TABLE IF NOT EXISTS mcp_oauth_refresh(hash TEXT PRIMARY KEY,body TEXT,expires INTEGER,used INTEGER DEFAULT 0)');
   const resource=origin+'/mcp';
@@ -17,8 +20,8 @@ export function createMcpOAuth({db,origin,access,now=()=>Date.now()}){
     return {access_token:issued.token,token_type:'Bearer',expires_in:3600,refresh_token:refresh,scope:r.scopes.join(' ')};
   }
   return {
-    metadata(){return {issuer:origin,authorization_endpoint:origin+'/oauth/authorize',token_endpoint:origin+'/oauth/token',registration_endpoint:origin+'/oauth/register',response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],token_endpoint_auth_methods_supported:['none','client_secret_post','client_secret_basic'],code_challenge_methods_supported:['S256'],scopes_supported:allowed};},
-    resourceMetadata(){return {resource,authorization_servers:[origin],scopes_supported:allowed,bearer_methods_supported:['header']};},
+    metadata(at=origin){const o=base(at);return {issuer:o,authorization_endpoint:o+'/oauth/authorize',token_endpoint:o+'/oauth/token',registration_endpoint:o+'/oauth/register',response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],token_endpoint_auth_methods_supported:['none','client_secret_post','client_secret_basic'],code_challenge_methods_supported:['S256'],scopes_supported:allowed};},
+    resourceMetadata(at=origin){const o=base(at);return {resource:o+'/mcp',authorization_servers:[o],scopes_supported:allowed,bearer_methods_supported:['header']};},
     register(input){
       if(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_clients').get().n>=2000)fail('Client registration limit reached',429);
       if(!Array.isArray(input.redirect_uris)||!input.redirect_uris.length||input.redirect_uris.length>5)fail('Register 1–5 redirect URIs');
@@ -31,18 +34,18 @@ export function createMcpOAuth({db,origin,access,now=()=>Date.now()}){
       db.prepare('INSERT INTO mcp_oauth_clients VALUES(?,?)').run(id,JSON.stringify(c));
       return {...c,secretHash:undefined,client_secret:secret,client_id_issued_at:Math.floor(now()/1000),grant_types:['authorization_code','refresh_token'],response_types:['code']};
     },
-    authorize(query){
+    authorize(query,at=origin){
       const c=client(query.client_id);if(!c.redirect_uris.includes(query.redirect_uri))fail('Redirect URI must exactly match registration');
       if(query.response_type!=='code'||query.code_challenge_method!=='S256'||!/^[A-Za-z0-9_-]{43}$/.test(query.code_challenge||''))fail('Authorization code with PKCE S256 is required');
-      if(query.resource&&query.resource!==resource)fail('Invalid MCP resource');
+      if(query.resource&&!resources.has(query.resource))fail('Invalid MCP resource');
       if(typeof query.state!=='string'||query.state.length>2000)fail('OAuth state required');
       const scopes=query.scope?query.scope.split(' ').filter(Boolean):readScopes;
       if(!scopes.length||scopes.some(scope=>!allowed.includes(scope)))fail('Invalid scope');
       db.prepare('DELETE FROM mcp_oauth_requests WHERE expires<=?').run(now());db.prepare('DELETE FROM mcp_oauth_codes WHERE expires<=?').run(now());
       if(db.prepare('SELECT COUNT(*) AS n FROM mcp_oauth_requests WHERE used=0').get().n>=200)fail('Too many pending requests',429);
-      const id=randomUUID(),request={client_id:c.client_id,client_name:c.client_name,redirect_uri:query.redirect_uri,state:query.state,challenge:query.code_challenge,scopes,resource};
+      const id=randomUUID(),request={client_id:c.client_id,client_name:c.client_name,redirect_uri:query.redirect_uri,state:query.state,challenge:query.code_challenge,scopes,resource:query.resource||base(at)+'/mcp'};
       db.prepare('INSERT INTO mcp_oauth_requests VALUES(?,?,?,0)').run(id,JSON.stringify(request),now()+600000);
-      return origin+'/#mcp?oauth_request='+id;
+      return base(at)+'/#mcp?oauth_request='+id;
     },
     consent(identity,id){admin(identity);const r=pending(id);return {id,clientName:r.client_name,redirectUri:r.redirect_uri,scopes:r.scopes};},
     decide(identity,id,approved){
@@ -63,7 +66,7 @@ export function createMcpOAuth({db,origin,access,now=()=>Date.now()}){
       if(input.grant_type==='refresh_token'){
         const row=db.prepare('SELECT * FROM mcp_oauth_refresh WHERE hash=?').get(hash(String(input.refresh_token||'')));
         if(!row||row.expires<=now())fail('invalid_grant');const r=JSON.parse(row.body);
-        if(r.client_id!==clientId||(input.resource&&input.resource!==resource))fail('invalid_grant');
+        if(r.client_id!==clientId||(input.resource&&!resources.has(input.resource)))fail('invalid_grant');
         const identity={user:{id:r.owner,role:'admin'}};admin(identity);
         if(row.used){for(const entry of db.prepare('SELECT body FROM mcp_oauth_refresh').all()){const old=JSON.parse(entry.body);if(old.family===r.family)access.revoke(identity,old.keyId);}fail('invalid_grant');}
         const current=db.prepare('SELECT revoked,expires FROM crm_mcp_keys WHERE id=?').get(r.keyId);if(!current||current.revoked)fail('invalid_grant');
@@ -75,7 +78,7 @@ export function createMcpOAuth({db,origin,access,now=()=>Date.now()}){
       }
       const row=db.prepare('SELECT * FROM mcp_oauth_codes WHERE hash=?').get(hash(String(input.code||'')));
       if(!row||row.used||row.expires<=now())fail('invalid_grant');const r=JSON.parse(row.body);
-      if(r.client_id!==clientId||r.redirect_uri!==input.redirect_uri||(input.resource&&input.resource!==resource)||!/^[A-Za-z0-9._~-]{43,128}$/.test(input.code_verifier||'')||createHash('sha256').update(input.code_verifier).digest('base64url')!==r.challenge)fail('invalid_grant');
+      if(r.client_id!==clientId||r.redirect_uri!==input.redirect_uri||(input.resource&&!resources.has(input.resource))||!/^[A-Za-z0-9._~-]{43,128}$/.test(input.code_verifier||'')||createHash('sha256').update(input.code_verifier).digest('base64url')!==r.challenge)fail('invalid_grant');
       const identity={user:{id:r.owner,role:'admin'}};admin(identity);
       db.exec('BEGIN IMMEDIATE');try{
         if(!db.prepare('UPDATE mcp_oauth_codes SET used=1 WHERE hash=? AND used=0').run(row.hash).changes)fail('invalid_grant');
