@@ -54,7 +54,11 @@ export function createWhatsApp({ load, receive }) {
       deps ||= await load();
       if (current !== generation) return;
       auth ||= deps.auth();
+      // WhatsApp refuses (405) the web version built into an older Baileys, so ask for today's on every connect
+      const version = await deps.version?.().catch(() => undefined);
+      if (current !== generation) return;
       const sock = deps.makeSocket({
+        ...(version ? { version } : {}),
         auth: auth.state,
         logger: deps.logger,
         markOnlineOnConnect: false,

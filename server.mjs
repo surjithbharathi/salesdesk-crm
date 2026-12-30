@@ -1131,6 +1131,7 @@ const whatsapp = createWhatsApp({
       makeSocket: baileys.default,
       logger: pino({ level: "silent" }),
       qr: (value) => QRCode.toDataURL(value, { width: 280, margin: 2 }),
+      version: async () => (await baileys.fetchLatestBaileysVersion()).version,
       loggedOut: baileys.DisconnectReason.loggedOut,
       restartRequired: baileys.DisconnectReason.restartRequired,
       auth: () =>

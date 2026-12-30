@@ -179,3 +179,26 @@ test("a reply typed on the phone in a chat addressed by its hidden id (@lid) is 
   assert.equal(incomingText(await withPhone(sock, known)).phone, "918888888888");
   assert.equal(incomingText(await withPhone({}, fresh())), null); // a socket without the lookup does not throw
 });
+
+test("connects with today's WhatsApp Web version, and without one if it cannot be fetched", async () => {
+  for (const [version, expected] of [
+    [async () => [2, 3000, 123], [2, 3000, 123]],
+    [async () => { throw Error("offline"); }, undefined],
+  ]) {
+    let options;
+    const wa = createWhatsApp({
+      load: async () => ({
+        version,
+        makeSocket: (o) => {
+          options = o;
+          return { ev: new EventEmitter(), end() {} };
+        },
+        auth: () => ({ state: {}, saveCreds() {} }),
+      }),
+      receive: () => true,
+    });
+    await wa.connect();
+    assert.deepEqual(options.version, expected);
+    wa.stop();
+  }
+});
