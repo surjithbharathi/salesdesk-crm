@@ -113,6 +113,41 @@ test("revenue: Zoho import, credit to the first lead of the customer, dealers, r
 
 test("a new lead from a Google Ads landing page gets the ad source from the page's line", () => {
   const v = guardLead({ source: "Google Ads", marketplace: { source: "website", message: "Hi\n\n[Google Ads landing page: Tamil]\nForm: x" } }, null);
-  assert.deepEqual([v.original_source, v.ad_source, v.ad_detail], ["Google Ads", "Google Ads", { basis: "landing_page", landingPage: "Tamil", language: "Tamil" }]);
+  assert.deepEqual([v.original_source, v.ad_source, v.ad_detail], ["Website", "Google Ads", { basis: "landing_page", landingPage: "Tamil", language: "Tamil" }]);
   assert.equal(mapSource("Google Ads"), "Google Ads");
+});
+
+test("the WhatsApp buttons of the Google ads and their landing pages are Google Ads", () => {
+  const ad = classifyWhatsApp("Hello! I need price and details for a commercial Cold Press Oil Extraction Machine. Please assist me in Kannada or English.");
+  assert.deepEqual([ad.ad_source, ad.ad_detail.language], ["Google Ads", "Kannada"]);
+  assert.equal(classifyWhatsApp("Hello! I need price and details for a commercial Cold Press Oil Extraction Machine. Please assist me in  English only We want 20 kg").ad_source, "Google Ads");
+  const page = classifyWhatsApp("Hello Devi Industries, I saw your Cold Press Oil Machine page for Andhra Pradesh & Telangana. Please send machine details and price. Telugu or English please.");
+  assert.deepEqual([page.ad_source, page.ad_detail.language, page.ad_detail.landingPage], ["Google Ads", "Telugu", "Andhra Pradesh & Telangana"]);
+  assert.equal(classifyWhatsApp("Hello, I need machine details. Tamil or English please.").ad_source, "WhatsApp Organic", "the website's own button");
+  assert.equal(classifyWhatsApp("Hello! I need price and details for a commercial Cold Press Oil Extraction Machine.", { ctwa_clid: "x" }).ad_source, "Meta Ads");
+  const v = guardLead({ id: "1", source: "WhatsApp", _firstMessage: { text: ad.ad_detail.firstMessage } }, null);
+  assert.deepEqual([v.source, v.original_source, v.ad_source], ["Google Ads", "WhatsApp", "Google Ads"]);
+  assert.equal(guardLead({ id: "2", source: "WhatsApp", _firstMessage: { text: "Hi" } }, null).source, "WhatsApp");
+});
+
+test("WhatsApp leads that began with a Google Ads message are corrected at start, others are left alone", () => {
+  const { db, get, all } = setup();
+  const put = (k, v) => db.prepare("INSERT INTO records VALUES(?,?,?)").run(k, v.id, JSON.stringify(v));
+  const hello = "Hello! I need price and details for a commercial Cold Press Oil Extraction Machine. Please assist me in Telugu or English.";
+  const lead = (id, extra = {}) => put("leads", { id, source: "WhatsApp", original_source: "WhatsApp", ad_source: "WhatsApp Organic", owner: "u1", updatedAt: "2026-12-20", ...extra });
+  const said = (id, leadId, text, day) => put("messages", { id, leadId, direction: "Incoming", text, occurredAt: `2026-12-${day}T05:00:00Z` });
+  lead("g1"); said("g1m", "g1", hello, 20); said("g1n", "g1", "price?", 21);
+  lead("late"); said("l1", "late", "Hi", 18); said("l2", "late", hello, 20);
+  lead("meta", { ad_source: "Meta Ads" }); said("mm", "meta", hello, 20);
+  lead("im", { source: "IndiaMART", original_source: "IndiaMART" }); said("im1", "im", hello, 20);
+  lead("old", { original_source: undefined, ad_source: undefined }); said("o1", "old", hello, 20);
+  const tx = (fn) => fn(), logs = [];
+  createAttribution({ db, all, get, tx, log: (m) => logs.push(m) });
+  assert.deepEqual(logs, ["Google Ads: 2 WhatsApp leads marked Google Ads"]);
+  const g = get("leads", "g1");
+  assert.deepEqual([g.source, g.original_source, g.ad_source, g.ad_detail.language, g.owner, g.updatedAt], ["Google Ads", "WhatsApp", "Google Ads", "Telugu", "u1", "2026-12-20"]);
+  assert.equal(get("leads", "old").source, "Google Ads");
+  assert.deepEqual(["late", "meta", "im"].map((id) => get("leads", id).source), ["WhatsApp", "WhatsApp", "IndiaMART"]);
+  createAttribution({ db, all, get, tx, log: (m) => logs.push(m) });
+  assert.equal(logs.length, 1, "once only");
 });

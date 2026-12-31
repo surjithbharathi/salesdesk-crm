@@ -6,6 +6,7 @@
 // history from before the engine was switched on. A wait is saved as a job and the flow carries on from there when it is due.
 // Field, owner and rating changes are found the same way: the engine keeps the last value it saw of each watched field, for the
 // fields some switched-on flow listens to, and fires when it differs.
+import { channelOf } from "./attribution.mjs";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { PIPELINE } from "./pipeline.mjs";
@@ -262,7 +263,13 @@ export function createWorkflows({ db, get, put, stamp, tx, log, users, sendWhats
 
   // ---- running a flow ----
   function matches(config, lead) {
+    // a Google Ads lead also answers to the channel it came through, so a flow for WhatsApp or Website leads still takes it
+    const channel = channelOf(lead);
     const test = (c) => {
+      if (c.field === "source" && channel) {
+        const both = [lead.source, channel].map((source) => matches({ match: "all", conditions: [c] }, { ...lead, source, original_source: "" }));
+        return ["is", "contains", "not_empty"].includes(c.op) ? both.some(Boolean) : both.every(Boolean);
+      }
       const actual = c.field === "owner" ? String(lead.owner || "") : valueOf(lead, c.field), a = actual.toLowerCase(), v = c.value.toLowerCase();
       if (c.op === "is_empty") return !actual;
       if (c.op === "not_empty") return Boolean(actual);
@@ -468,7 +475,7 @@ export function createWorkflows({ db, get, put, stamp, tx, log, users, sendWhats
       if (watch.size && !l.archived && !l.mergedInto) {
         const was = seen[l.id] || {}, cur = {};
         for (const k of watch) {
-          const v = k === "owner" ? String(l.owner || "") : valueOf(l, k);
+          const v = k === "owner" ? String(l.owner || "") : (k === "source" && channelOf(l)) || valueOf(l, k); // naming the ad is not a change of source
           cur[k] = v;
           // a change written by an import in the last 10 minutes is remembered but starts nothing
           if (l.r > state.leadRow || !Object.hasOwn(was, k) || was[k] === v || (l.importTouch && t - Date.parse(l.importTouch) < 600000)) continue;

@@ -46,6 +46,13 @@ export function googleLandingSource(message) {
 // ---------------------------------------------------------------- section 3: the first WhatsApp message
 const META_DEFAULT = "Hello! Can I get more info on this?";
 const GOOGLE_RE = /^hi,?\s*can i get more info on this in (\w+)/i;
+// what the WhatsApp button of our Google ads writes: "Hello! I need price and details for a commercial Cold Press Oil
+// Extraction Machine. Please assist me in Kannada or English." (customers sometimes add words of their own after it)
+const GOOGLE_AD_RE = /^hello\W*i need price and details for a commercial cold press oil extraction machine\b/i;
+// and the WhatsApp button of the Google Ads landing pages: "Hello Devi Industries, I saw your Cold Press Oil Machine page for
+// Karnataka. Please send machine details and price. Kannada or English please."
+const GOOGLE_PAGE_RE = /^hello devi industries\W*i saw your cold press oil machine page for ([^.\n]{2,60})/i;
+const ASKED_LANGUAGE_RE = /\bassist me in\s+([a-z]+)|\b([a-z]+) or english please/i;
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1).toLowerCase() : s);
 export function referralOf(r) {
   if (!r || typeof r !== "object") return null;
@@ -62,6 +69,11 @@ export function classifyWhatsApp(text, referral) {
   if (g) {
     const campaign = /\[([A-Za-z]{1,4}\d{1,4})\]/.exec(t)?.[1];
     return { ad_source: "Google Ads", ad_detail: { basis: "whatsapp_text", language: cap(g[1]), ...(campaign ? { campaign } : {}), firstMessage: t.slice(0, 200) } };
+  }
+  const page = GOOGLE_PAGE_RE.exec(t);
+  if (page || GOOGLE_AD_RE.test(t)) {
+    const l = ASKED_LANGUAGE_RE.exec(t), language = cap(l?.[1] || l?.[2] || "");
+    return { ad_source: "Google Ads", ad_detail: { basis: "whatsapp_text", ...(language ? { language } : {}), ...(page ? { landingPage: page[1].trim() } : {}), firstMessage: t.slice(0, 200) } };
   }
   return { ad_source: "WhatsApp Organic", ad_detail: { basis: t ? "whatsapp_text" : "default", ...(t ? { firstMessage: t.slice(0, 200) } : {}) } };
 }
@@ -126,6 +138,9 @@ export function decide(lead, ctx, original = originalOf(lead, ctx)) {
   if (landing) return landing;
   if (m === "WHATSAPP") {
     const gw = ctx.gateway?.(lead.phoneKey);
+    // the gateway does not know every Google Ads message: its "organic" is checked against the text again
+    const again = gw?.ad_source === "WhatsApp Organic" && gw.ad_detail?.firstMessage ? classifyWhatsApp(gw.ad_detail.firstMessage) : null;
+    if (again?.ad_source === "Google Ads") return again;
     if (gw && !WEAK.has(gw.ad_detail?.basis)) return gw;
     const first = ctx.firstIncoming?.(lead);
     const hint = first?.text || lead.telecrm?.fields?.query || lead.telecrm?.fields?.message || "";
@@ -140,6 +155,10 @@ export function decide(lead, ctx, original = originalOf(lead, ctx)) {
   return { ad_source: "Unknown", ad_detail: { basis: "unmapped", source: String(original || "").slice(0, 80) } };
 }
 
+// A Google Ads lead shows "Google Ads" as its source; original_source keeps the channel it came through (WhatsApp, or Website
+// for a landing page form). Returns that channel, or "" for every other lead.
+export const channelOf = (lead) => (lead?.source === "Google Ads" && ["WhatsApp", "Website"].includes(lead.original_source) ? lead.original_source : "");
+
 // what a lead save keeps: original_source never changes once set; ad_source changes only from a default to evidence
 export function guardLead(v, old, ctx = {}) {
   const hint = v._firstMessage; delete v._firstMessage;
@@ -153,11 +172,13 @@ export function guardLead(v, old, ctx = {}) {
     if (!upgrade) { if ("ad_source" in old) v.ad_source = old.ad_source; else delete v.ad_source; if ("ad_detail" in old) v.ad_detail = old.ad_detail; else delete v.ad_detail; delete v.original_source; }
     return v;
   }
-  v.original_source = String(v.source || "").slice(0, 120);
+  const landed = v.source === "Google Ads" && v.marketplace?.source === "website" && googleLandingOf(v.marketplace.message);
+  v.original_source = landed ? "Website" : String(v.source || "").slice(0, 120);
   if (!v.ad_source) {
     const d = decide(v, { ...ctx, firstIncoming: () => (hint ? { text: hint.text, referral: hint.referral } : null) }, v.original_source);
     v.ad_source = d.ad_source; v.ad_detail = d.ad_detail;
   }
+  if (v.source === "WhatsApp" && v.ad_source === "Google Ads") v.source = "Google Ads";
   return v;
 }
 
@@ -247,11 +268,35 @@ export function createAttribution({ db, all, get, tx, erpApi = null, gatewayApi 
   // a later message that carries Meta's ad referral (a click on a Click-to-WhatsApp ad) upgrades a WhatsApp lead to Meta Ads
   function onWhatsApp(leadId, { text, referral } = {}) {
     const l = get("leads", leadId), ref = referralOf(referral);
-    if (!ref || !l?.original_source || mapSource(l.original_source) !== "WHATSAPP" || l.ad_detail?.basis === "whatsapp_referral") return null;
+    if (!ref || !l?.original_source || mapSource(l.original_source) !== "WHATSAPP" || l.ad_detail?.basis === "whatsapp_referral" || l.ad_source === "Google Ads") return null;
     const d = classifyWhatsApp(text, referral); d.ad_detail.later = true; // the chat began before this ad click
     db.prepare("UPDATE records SET body=json_set(body,'$.ad_source',?,'$.ad_detail',json(?)) WHERE kind='leads' AND id=?").run(d.ad_source, JSON.stringify(d.ad_detail), leadId);
     return d;
   }
+
+  // Leads saved as WhatsApp whose first message is one of the Google Ads messages above become Google Ads. Runs at start and
+  // finds nothing once corrected. Written directly: no workflow, no TeleCRM, and the lead's own times stay.
+  function markGoogleWhatsApp() {
+    // two reads of the messages in all: who wrote such a message, then the first message of each of them
+    const rows = db.prepare(`WITH hits AS (SELECT DISTINCT json_extract(body,'$.leadId') id FROM records WHERE kind='messages' AND json_extract(body,'$.direction')='Incoming'
+        AND (json_extract(body,'$.text') LIKE 'hello%i need price and details for a commercial%' OR json_extract(body,'$.text') LIKE 'hello%i saw your cold press oil machine page%' OR json_extract(body,'$.text') LIKE 'hi%can i get more info on this in %'))
+      SELECT body FROM records WHERE kind='messages' AND json_extract(body,'$.direction')='Incoming' AND json_extract(body,'$.leadId') IN (SELECT id FROM hits)`).all().map((r) => JSON.parse(r.body));
+    const first = new Map();
+    for (const m of rows) { const at = ms(m.occurredAt || m.createdAt) || 0, cur = first.get(m.leadId); if (!cur || at < cur.at) first.set(m.leadId, { at, text: m.text || "", referral: m.referral }); }
+    const write = db.prepare("UPDATE records SET body=json_set(body,'$.source','Google Ads','$.original_source',?,'$.ad_source',?,'$.ad_detail',json(?)) WHERE kind='leads' AND id=?");
+    return tx(() => {
+      let n = 0;
+      for (const [id, m] of first) {
+        const l = id && get("leads", id);
+        if (!l || l.mergedInto || l.source !== "WhatsApp" || (l.original_source || "WhatsApp") !== "WhatsApp" || !["", "Unknown", "WhatsApp Organic", "Google Ads"].includes(l.ad_source || "")) continue;
+        const d = classifyWhatsApp(m.text, m.referral);
+        if (d.ad_source !== "Google Ads") continue;
+        write.run("WhatsApp", d.ad_source, JSON.stringify(d.ad_detail), id); n++;
+      }
+      return n;
+    });
+  }
+  try { const n = markGoogleWhatsApp(); if (n) log(`Google Ads: ${n} WhatsApp leads marked Google Ads`); } catch (e) { log("Google Ads WhatsApp leads: " + e.message); }
 
   // ---------------------------------------------------------------- section 6: revenue
   async function erpRows(path, errors) {

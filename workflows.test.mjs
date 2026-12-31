@@ -377,3 +377,19 @@ test("a new lead without a state gets its probable state from the number, not on
   assert.equal(valueOf({ language: "Tamil", languageGuess: true }, "language"), "");
   assert.equal(valueOf({ language: "Tamil", languageFrom: "call" }, "language"), "Tamil");
 });
+
+test("a Google Ads lead still follows the flows made for the channel it came through", async () => {
+  const { wf, lead, get, put, advance } = setup();
+  const when = (name, op, value, text) => wf.create(rule(name, { type: "lead_created" }, [{ field: "source", op, value }], [{ type: "assign", to: text }]));
+  await wf.tick();
+  when("wa", "is", "WhatsApp", "u1");
+  wf.create(rule("not", { type: "lead_created" }, [{ field: "source", op: "is_not", value: "WhatsApp" }], [{ type: "assign", to: "u3" }]));
+  wf.create(rule("changed", { type: "field_changed", field: "source" }, [], [{ type: "assign", to: "u2" }]));
+  await wf.tick(); advance(1000);
+  const g = lead({ source: "Google Ads", original_source: "WhatsApp" }), w = lead({ source: "WhatsApp", original_source: "WhatsApp" }), i = lead({ source: "IndiaMART", original_source: "IndiaMART" });
+  await wf.tick();
+  assert.deepEqual([g, w, i].map((l) => get("leads", l.id).owner), ["u1", "u1", "u3"]);
+  put("leads", { ...get("leads", w.id), source: "Google Ads" }); advance(1000);
+  await wf.tick();
+  assert.equal(get("leads", w.id).owner, "u1", "naming the ad starts no source-changed flow");
+});
