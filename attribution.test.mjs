@@ -110,3 +110,9 @@ test("revenue: Zoho import, credit to the first lead of the customer, dealers, r
   const f = a.funnel({ from: "2026-11-01", to: "2026-11-30" });
   assert.equal(f.rows.find((x) => x.adSource === "Meta Ads").leads, 1);
 });
+
+test("a new lead from a Google Ads landing page gets the ad source from the page's line", () => {
+  const v = guardLead({ source: "Google Ads", marketplace: { source: "website", message: "Hi\n\n[Google Ads landing page: Tamil]\nForm: x" } }, null);
+  assert.deepEqual([v.original_source, v.ad_source, v.ad_detail], ["Google Ads", "Google Ads", { basis: "landing_page", landingPage: "Tamil", language: "Tamil" }]);
+  assert.equal(mapSource("Google Ads"), "Google Ads");
+});

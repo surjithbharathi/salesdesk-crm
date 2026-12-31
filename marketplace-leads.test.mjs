@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMarketplaceLeads, readIndiamart, readTradeindia, imParam, readTime, plain, enquiryDetails } from "./marketplace-leads.mjs";
 import { phoneParts } from "./lead-phone.mjs";
+import { decide, guardLead } from "./attribution.mjs";
 
 function fixture(t, now = { value: Date.UTC(2026, 10, 12, 6, 0, 0) }, extra = {}) {
   const db = new DatabaseSync(":memory:"), dir = mkdtempSync(join(tmpdir(), "salesdesk-market-"));
@@ -250,4 +251,41 @@ test("the website form posts an enquiry: a new lead with its language, a note on
   assert.equal(m.receiveWebsite(token, post).status, "already taken", "a retry is taken once");
   assert.equal(m.receiveWebsite(token, { ...post, id: "cf7-13-def", machine: "Mini oil expeller 20kg" }).status, "repeat");
   assert.equal(all("leads").length, 1);
+});
+
+const landing = (lang, v = {}) => ({ id: "cf7-13-" + lang, name: "Kumar", phone: "9876543210", location: "Salem", machine: "20KG Wooden chekku", language: "Tamil", message: `Need price\n\n[Google Ads landing page: ${lang}]`, form: "Machine quotation", page: "https://oilmachineindia.com/x", at: 1794546000, ...v });
+
+test("a form filled in on a Google Ads landing page is a Google Ads lead; the contact page stays Website", (t) => {
+  const token = "w".repeat(40), f = fixture(t, undefined, { websiteToken: token }), { m, all } = f;
+  assert.equal(m.receiveWebsite(token, landing("Tamil, read in English")).status, "new lead");
+  assert.equal(m.receiveWebsite(token, landing("Telugu")).status, "repeat");
+  assert.equal(m.receiveWebsite(token, landing("x", { id: "plain", phone: "9876543211", message: "I saw the Google Ads landing page: nice" })).status, "new lead");
+  const by = (k) => all("leads").find((l) => l.phoneKey === k);
+  assert.equal(by("919876543210").source, "Google Ads");
+  assert.equal(by("919876543211").source, "Website");
+  const notes = all("activities").filter((a) => a.leadId === by("919876543210").id);
+  assert.deepEqual(notes.map((a) => a.buyLead.source), ["Google Ads", "Google Ads"]);
+  assert.ok(notes.some((a) => a.text.startsWith("Repeat enquiry: Google Ads enquiry")));
+  // a lead that first came another way keeps its source when it asks again from a landing page
+  assert.equal(m.receiveWebsite(token, landing("Hindi", { phone: "9876543211" })).status, "repeat");
+  assert.equal(by("919876543211").source, "Website");
+});
+
+test("landing page leads saved as Website earlier are corrected once at start, others are left alone", (t) => {
+  const token = "w".repeat(40), f = fixture(t, undefined, { websiteToken: token }), { m, all, get, put, db } = f;
+  m.receiveWebsite(token, landing("Tamil"));
+  m.receiveWebsite(token, landing("none", { id: "plain", phone: "9876543211", message: "Hello" }));
+  m.receiveWebsite(token, landing("Hindi", { phone: "9876543211" }));
+  // as the previous version saved them
+  for (const l of all("leads")) put("leads", { ...l, source: "Website", original_source: "Website", ad_source: "Website", ad_detail: { basis: "source" } });
+  for (const a of all("activities")) put("activities", { ...a, text: a.text.replace("Google Ads enquiry", "Website enquiry"), buyLead: { ...a.buyLead, source: "Website" } });
+  const said = [], guarded = (kind, v) => put(kind, kind === "leads" ? guardLead(v, get("leads", v.id)) : v);
+  const start = () => createMarketplaceLeads({ db, all, get, put: guarded, stamp: (v) => v, tx: (fn) => fn(), log: () => {}, keyPath: "unused", timers: false, report: (x) => said.push(x) });
+  start(); start();
+  assert.deepEqual(said, ["Website enquiries: 1 leads from Google Ads landing pages marked Google Ads"]);
+  const by = (k) => all("leads").find((l) => l.phoneKey === k), g = by("919876543210"), w = by("919876543211");
+  assert.deepEqual([g.source, g.original_source, g.ad_source, g.ad_detail.landingPage, g._attrUpgrade], ["Google Ads", "Website", "Google Ads", "Tamil", undefined]);
+  assert.deepEqual([w.source, w.ad_source], ["Website", "Website"]);
+  assert.deepEqual(all("activities").map((a) => a.buyLead.source).sort(), ["Google Ads", "Google Ads", "Website"]);
+  assert.equal(decide(g, {}, "Website").ad_source, "Google Ads", "the backfill keeps it");
 });

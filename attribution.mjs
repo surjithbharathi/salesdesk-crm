@@ -24,6 +24,7 @@ export function mapSource(raw) {
   if (["salesmax api", "webhook", "website", "wordpress"].includes(n)) return "Website";
   if (flat === "indiamart") return "IndiaMART";
   if (flat === "tradeindia") return "TradeIndia";
+  if (flat === "googleads") return "Google Ads";
   // Google Ads leads never come by phone: a call is an inbound call, whatever ad the caller saw
   if (["incoming call", "phone call", "call logs", "superfone"].includes(n)) return "Inbound Call";
   if (n === "outgoing call") return "Outgoing Call";
@@ -32,6 +33,14 @@ export function mapSource(raw) {
   if (["referral", "reference"].includes(n)) return "Referral";
   if (n === "dealer") return "Dealer";
   return null;
+}
+
+// The Google Ads landing pages use the website's own form and write their name on a line of the message:
+// "[Google Ads landing page: Tamil]" (or "Tamil, read in English"). Returns what stands after the colon, or "".
+export const googleLandingOf = (message) => (/^\[Google Ads landing page: *([^\]\n]{1,60})\]\s*$/m.exec(String(message ?? ""))?.[1] || "").trim();
+export function googleLandingSource(message) {
+  const page = googleLandingOf(message);
+  return page ? { ad_source: "Google Ads", ad_detail: { basis: "landing_page", landingPage: page, language: page.split(",")[0].trim() } } : null;
 }
 
 // ---------------------------------------------------------------- section 3: the first WhatsApp message
@@ -113,6 +122,8 @@ export function originalOf(lead, ctx) {
 }
 export function decide(lead, ctx, original = originalOf(lead, ctx)) {
   const m = mapSource(original) ?? (original === lead.source ? null : mapSource(lead.source));
+  const landing = (m === "Website" || m === "Google Ads") && lead.marketplace?.source === "website" ? googleLandingSource(lead.marketplace.message) : null;
+  if (landing) return landing;
   if (m === "WHATSAPP") {
     const gw = ctx.gateway?.(lead.phoneKey);
     if (gw && !WEAK.has(gw.ad_detail?.basis)) return gw;

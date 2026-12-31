@@ -25,12 +25,15 @@ import { phoneParts, phoneKeyOf } from "./lead-phone.mjs";
 import { cleanState, withRegion } from "./lead-region.mjs";
 import { isBlocked } from "./blocked-numbers.mjs";
 import { productCategory } from "./mcp-analytics.mjs";
+import { googleLandingOf, googleLandingSource } from "./attribution.mjs";
 
 const DAY = 86400000, IST = 19800000, MIN = 60000;
 const IM_BASE = "https://mapi.indiamart.com/wservce/crm/crmListing/v2/";
 const TI_BASE = "https://www.tradeindia.com/utils/my_inquiry.html";
 const IM_WINDOW = 7 * DAY, OVERLAP = 10 * MIN, TI_DAYS = 7, TI_PAGE = 50, TI_PAGES = 20;
 const SOURCES = { indiamart: "IndiaMART", tradeindia: "TradeIndia", website: "Website" };
+// where one enquiry came from: a website form filled in on a Google Ads landing page is a Google Ads lead
+const labelOf = (source, q) => (source === "website" && googleLandingOf(q?.message) ? "Google Ads" : SOURCES[source]);
 const IM_TYPES = { W: "Direct enquiry", B: "Buy-lead", P: "Call", BIZ: "Catalogue enquiry", V: "Catalogue view", WA: "WhatsApp enquiry" };
 const DEFAULTS = {
   intervalMinutes: 15, owner: "",
@@ -154,7 +157,7 @@ export function enquiryDetails(q, source = "indiamart") {
     if (notes.length < 3) notes.push(l);
   }
   return {
-    v: PARSE_VERSION, source: SOURCES[source] || "IndiaMART", kind: q.type || "Enquiry", code: q.code || "", id: q.id || "", at: q.at ? new Date(q.at).toISOString() : "",
+    v: PARSE_VERSION, source: labelOf(source, q) || "IndiaMART", kind: q.type || "Enquiry", code: q.code || "", id: q.id || "", at: q.at ? new Date(q.at).toISOString() : "",
     product: q.product || "", category: q.category && q.category !== q.product ? q.category : "",
     subject: q.subject && q.subject !== q.product && !/^requirement for /i.test(q.subject) ? q.subject : "",
     searched, requirement, intro, specs, buyerNote, notes, quantity: q.quantity || "",
@@ -200,6 +203,27 @@ export function createMarketplaceLeads({ db, all, get, put, stamp, tx, log, keyP
     return n;
   }
   try { const n = fillOldNotes(); if (n) report(`Marketplace enquiries: ${n} older notes taken apart`); } catch (e) { report("Marketplace enquiries: " + e.message); }
+  // Landing page enquiries saved as "Website" before the line above was read: the lead they made and their notes become
+  // Google Ads. A lead that first came another way keeps its source. Runs at start; finds nothing once corrected.
+  function markGoogleLanding() {
+    const rows = db.prepare("SELECT id,lead_id,body FROM marketplace_enquiries WHERE source='website' AND lead_id IS NOT NULL").all().filter((r) => googleLandingOf(JSON.parse(r.body).message));
+    if (!rows.length) return 0;
+    const ids = new Set(rows.map((r) => r.id));
+    return tx(() => {
+      let n = 0;
+      for (const r of rows) {
+        const lead = get("leads", r.lead_id);
+        if (!lead || lead.source !== "Website" || lead.marketplace?.source !== "website" || lead.marketplace.id !== r.id) continue;
+        put("leads", { ...lead, source: "Google Ads", ...googleLandingSource(JSON.parse(r.body).message), _attrUpgrade: true }); n++;
+      }
+      for (const a of all("activities")) {
+        if (a.integrationSource !== "website" || !ids.has(a.marketplaceId) || a.buyLead?.source !== "Website") continue;
+        put("activities", { ...a, text: String(a.text || "").replace(/^(Repeat enquiry: )?Website /, "$1Google Ads "), buyLead: { ...a.buyLead, source: "Google Ads" } });
+      }
+      return n;
+    });
+  }
+  try { const n = markGoogleLanding(); if (n) report(`Website enquiries: ${n} leads from Google Ads landing pages marked Google Ads`); } catch (e) { report("Google Ads landing pages: " + e.message); }
   function secretKey() {
     if (secret) return secret;
     mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
@@ -258,7 +282,7 @@ export function createMarketplaceLeads({ db, all, get, put, stamp, tx, log, keyP
   function take(source, q, owner) {
     if (!q.id) return null;
     if (db.prepare("SELECT 1 FROM marketplace_enquiries WHERE source=? AND id=?").get(source, q.id)) return null;
-    const label = SOURCES[source];
+    const label = labelOf(source, q);
     return tx(() => {
       let status, leadId = null;
       const key = q.phone ? q.phone.slice(1) : "";
