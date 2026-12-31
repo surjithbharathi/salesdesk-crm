@@ -12,7 +12,8 @@
 //   GET https://www.tradeindia.com/utils/my_inquiry.html?userid=…&profile_id=…&key=…&from_date=YYYY-MM-DD&to_date=…&limit=…&page_no=…
 //   Answers a list of enquiries (rfi_id, sender_name, sender_mobile, sender_email, sender_co, sender_city, sender_state,
 //   sender_country, subject, message, product_name, generated_date, generated_time, inquiry_type…). Field names are read
-//   loosely, since TradeIndia does not publish them.
+//   loosely, since TradeIndia does not publish them. Since December 2026 it refuses a span over 24 hours ("greater than 24 hours
+//   not allowed for inquiries"), so each day is asked for on its own, with from_date and to_date the same day.
 // IndiaMART Lead Manager push API (https://help.indiamart.com/knowledge-base/integration-of-indiamarts-lead-manager-crm-push-api-with-third-party-crms-real-time-push-of-leads):
 //   IndiaMART POSTs each new enquiry, the moment it comes, to the address made here: {CODE:200, STATUS, RESPONSE:{same fields
 //   as the pull API}}. It wants HTTP 200 back and tries again later otherwise. IndiaMART signs nothing, so the address itself
@@ -332,11 +333,17 @@ export function createMarketplaceLeads({ db, all, get, put, stamp, tx, log, keyP
   }
   async function readTradeindiaDays(s, from, to) {
     const rows = [];
+    for (let day = from; day <= to; day = istDate(Date.parse(day) + DAY)) rows.push(...(await readTradeindiaDay(s, day)));
+    return rows;
+  }
+  async function readTradeindiaDay(s, day) {
+    const rows = [];
     for (let page = 1; page <= TI_PAGES; page++) {
-      const q = new URLSearchParams({ userid: s.tradeindia.userid, profile_id: s.tradeindia.profileId, key: s.tradeindia.key, from_date: from, to_date: to, limit: String(TI_PAGE), page_no: String(page) });
+      const q = new URLSearchParams({ userid: s.tradeindia.userid, profile_id: s.tradeindia.profileId, key: s.tradeindia.key, from_date: day, to_date: day, limit: String(TI_PAGE), page_no: String(page) });
       const { status, body, text } = await getJson(`${TI_BASE}?${q}`, "TradeIndia");
       if (status === 401 || status === 403) fail("TradeIndia refused the user id, profile id or key. Copy them again from My Profile → My Inquiry API.", 502);
-      if (status >= 400) fail(`TradeIndia answered ${status}`, 502);
+      // TradeIndia says why in its answer ({"success":false,"message":"…"}): that is shown, not just the number
+      if (status >= 400) { const said = line(body?.message || body?.error || body?.msg, 300); fail(said ? `TradeIndia: ${said}` : `TradeIndia answered ${status}`, 502); }
       const list = Array.isArray(body) ? body : Array.isArray(body?.data) ? body.data : Array.isArray(body?.inquiries) ? body.inquiries : Array.isArray(body?.RESPONSE) ? body.RESPONSE : null;
       if (!list) {
         const said = line(body?.error || body?.message || body?.msg || text, 300);

@@ -96,8 +96,12 @@ test("TradeIndia enquiries are read page by page and day by day", async (t) => {
   const page1 = Array.from({ length: 50 }, (_, i) => ti({ rfi_id: "P" + i, sender_mobile: "+9198765" + String(10000 + i) }));
   replies.push({ status: 200, body: page1 }, { status: 200, body: [ti({ rfi_id: "LAST" }), ti({ rfi_id: "BLK", sender_mobile: "9000000001" })] });
   const out = await m.sync();
-  assert.match(asked[0], /my_inquiry\.html\?userid=12345&profile_id=67890&key=a1b2c3d4e5f6&from_date=2026-11-10&to_date=2026-11-12&limit=50&page_no=1/);
-  assert.match(asked[1], /page_no=2/);
+  // TradeIndia refuses a span over 24 hours, so each day is asked for on its own
+  assert.match(asked[0], /my_inquiry\.html\?userid=12345&profile_id=67890&key=a1b2c3d4e5f6&from_date=2026-11-10&to_date=2026-11-10&limit=50&page_no=1/);
+  assert.match(asked[1], /from_date=2026-11-10&to_date=2026-11-10&.*page_no=2/);
+  assert.match(asked[2], /from_date=2026-11-11&to_date=2026-11-11&.*page_no=1/);
+  assert.match(asked[3], /from_date=2026-11-12&to_date=2026-11-12&.*page_no=1/);
+  assert.equal(asked.length, 4);
   assert.deepEqual([out.results.tradeindia.newLeads, out.results.tradeindia.skipped], [51, 1]);
   const lead = all("leads").find((l) => l.phoneKey === "919057567249");
   assert.equal(lead.source, "TradeIndia");
@@ -108,7 +112,17 @@ test("TradeIndia enquiries are read page by page and day by day", async (t) => {
   replies.push({ status: 200, body: { error: "No Record Found" } });
   const next = await m.sync();
   assert.equal(next.results.tradeindia.ok, true);
-  assert.match(asked[2], /from_date=2026-11-11&to_date=2026-11-12/);
+  assert.match(asked[4], /from_date=2026-11-11&to_date=2026-11-11/);
+  assert.match(asked[5], /from_date=2026-11-12&to_date=2026-11-12/);
+});
+
+test("TradeIndia's own reason for a refusal is shown, not just the status", async (t) => {
+  const { m, replies } = fixture(t);
+  m.save({ tradeindia: { userid: "1", profileId: "2", key: "goodkey99", enabled: true } });
+  replies.push({ status: 400, body: { success: false, message: "greater than 24 hours not allowed for inquiries" } });
+  const out = await m.sync();
+  assert.equal(out.results.tradeindia.ok, false);
+  assert.equal(out.results.tradeindia.message, "TradeIndia: greater than 24 hours not allowed for inquiries");
 });
 
 test("TradeIndia refusing the key is said plainly", async (t) => {
