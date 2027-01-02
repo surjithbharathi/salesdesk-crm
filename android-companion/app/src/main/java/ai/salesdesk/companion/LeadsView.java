@@ -17,10 +17,12 @@ import org.json.*;
  * follow-up in red), its stage and a call button. "New lead" floats at the bottom.
  * A search looks through every lead on the phone, whatever view is chosen, and then through the whole CRM: the phone keeps
  * only the person's own working leads, so a colleague's lead or one closed long ago is found on the server.
+ * An administrator also picks between "All leads" (the whole team's, read from the CRM a page at a time) and "My leads".
  */
 final class LeadsView {
     static String view = "active", sort = "active";
     private static int limit = 100;
+    private static boolean team = true;
     private static final String[][] SORTS = {{"active", "Recently active"}, {"newest", "Newest first"}, {"oldest", "Oldest first"}, {"name", "Name A–Z"}};
     private static final int PAGE = 100;
 
@@ -98,7 +100,7 @@ final class LeadsView {
     private static String num(int n) { return java.text.NumberFormat.getIntegerInstance(new Locale("en", "IN")).format(n); }
 
     /** The view picker: a sheet with the work views, then every stage, then the other lists, each with its count. */
-    private static void pickView(MainActivity a, JSONArray all, Facts f) {
+    private static void pickView(MainActivity a, JSONArray all, Facts f, JSONObject teamCounts) {
         Sheet s = new Sheet(a, "Lead views", "Tap one to see its leads");
         List<String> ids = new ArrayList<>();
         for (String[] v : WORK) ids.add(v[0]);
@@ -106,7 +108,8 @@ final class LeadsView {
         for (String[] v : OTHER) ids.add(v[0]);
         Map<String, Test> tests = new LinkedHashMap<>(); for (String id : ids) tests.put(id, testOf(id, f));
         Map<String, Integer> counts = new HashMap<>();
-        for (int i = 0; i < all.length(); i++) { JSONObject l = all.optJSONObject(i); if (l == null) continue; for (Map.Entry<String, Test> e : tests.entrySet()) if (e.getValue().ok(l)) counts.merge(e.getKey(), 1, Integer::sum); }
+        if (teamCounts != null) for (String id : ids) counts.put(id, teamCounts.optInt(id));
+        else for (int i = 0; i < all.length(); i++) { JSONObject l = all.optJSONObject(i); if (l == null) continue; for (Map.Entry<String, Test> e : tests.entrySet()) if (e.getValue().ok(l)) counts.merge(e.getKey(), 1, Integer::sum); }
         LinearLayout g = null; String group = "";
         for (String id : ids) {
             String now = id.startsWith("st:") ? "By stage" : Arrays.stream(OTHER).anyMatch(v -> v[0].equals(id)) ? "Other lists" : "";
@@ -132,6 +135,8 @@ final class LeadsView {
         JSONArray all = a.rows("leads");
         Facts facts = new Facts(a);
         Test test = testOf(view, facts);
+        boolean admin = a.workspace.optBoolean("seesAllLeads"), everyone = admin && team;
+        Team t = everyone ? Team.of(a) : null;
         int inView = 0; for (int i = 0; i < all.length(); i++) { JSONObject l = all.optJSONObject(i); if (l != null && test.ok(l)) inView++; }
 
         // search, filtering as you type
@@ -143,16 +148,27 @@ final class LeadsView {
         box.addView(q, new LinearLayout.LayoutParams(0, a.dp(48), 1));
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, a.dp(50)); bp.setMargins(0, a.dp(4), 0, a.dp(10)); a.content.addView(box, bp);
 
+        // an administrator's choice: the whole team's leads or their own
+        if (admin) {
+            LinearLayout who = a.horizontal();
+            TextView ours = Ui.pill(a, "All leads", team, MainActivity.ACCENT, () -> { if (!team) { team = true; limit = PAGE; a.render(); } });
+            TextView own = Ui.pill(a, "My leads", !team, MainActivity.ACCENT, () -> { if (team) { team = false; limit = PAGE; a.render(); } });
+            ours.setSelected(team); own.setSelected(!team);
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(0, a.dp(44), 1); op.setMarginEnd(a.dp(8));
+            who.addView(ours, op); who.addView(own, new LinearLayout.LayoutParams(0, a.dp(44), 1));
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-1, -2); wp.setMargins(0, 0, 0, a.dp(10)); a.content.addView(who, wp);
+        }
+
         // the view picker, like the web's: the view's name and its count, tap to change
         LinearLayout picker = a.horizontal(); picker.setPadding(a.dp(16), 0, a.dp(12), 0);
         GradientDrawable pb = a.surface(MainActivity.CARD, 14); pb.setStroke(a.dp(2), MainActivity.ACCENT); picker.setBackground(pb);
         TextView name = Ui.text(a, labelOf(view), 16, true, MainActivity.INK); name.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); picker.addView(name);
-        TextView n = Ui.text(a, num(inView), 12, true, MainActivity.MUTED); n.setPadding(a.dp(8), a.dp(2), a.dp(8), a.dp(2)); n.setBackground(a.surface(MainActivity.NEUTRAL, 10));
+        TextView n = Ui.text(a, t == null ? num(inView) : t.counts == null ? "…" : num(t.counts.optInt(view)), 12, true, MainActivity.MUTED); n.setPadding(a.dp(8), a.dp(2), a.dp(8), a.dp(2)); n.setBackground(a.surface(MainActivity.NEUTRAL, 10));
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-2, -2); np.setMarginStart(a.dp(10)); picker.addView(n, np);
         picker.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
         picker.addView(Ui.text(a, "▾", 16, false, MainActivity.MUTED));
-        picker.setFocusable(true); picker.setContentDescription("Lead view " + labelOf(view) + ", " + inView + " leads. Change view");
-        picker.setOnClickListener(v -> pickView(a, all, facts));
+        picker.setFocusable(true); picker.setContentDescription("Lead view " + labelOf(view) + ", " + n.getText() + " leads. Change view");
+        picker.setOnClickListener(v -> pickView(a, all, facts, t == null ? null : t.counts));
         a.content.addView(picker, new LinearLayout.LayoutParams(-1, a.dp(50)));
 
         // how many match, and the order
@@ -174,7 +190,11 @@ final class LeadsView {
         a.content.setPadding(a.content.getPaddingLeft(), a.content.getPaddingTop(), a.content.getPaddingRight(), a.dp(96));
         LinearLayout crm = a.column();
         a.content.addView(crm, new LinearLayout.LayoutParams(-1, -2));
-        Runnable fill = () -> { Set<String> onPhone = new HashSet<>(); count.setText(fill(a, list, all, test, onPhone)); findInCrm(a, crm, onPhone); };
+        Runnable fill = () -> {
+            if (t != null && a.search.isEmpty()) { asked++; crm.removeAllViews(); t.show(a, list, count, n); return; }
+            if (t != null) t.box = null;
+            Set<String> onPhone = new HashSet<>(); count.setText(fill(a, list, all, test, onPhone)); findInCrm(a, crm, onPhone);
+        };
         fill.run();
         q.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
@@ -258,6 +278,83 @@ final class LeadsView {
             LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, a.dp(48)); mp.setMargins(0, a.dp(4), 0, 0); list.addView(more, mp);
         }
         return shown.size() + (shown.size() == 1 ? " lead" : " leads") + (q.isEmpty() ? "" : " in all views") + (left > 0 ? " · showing " + limit : "");
+    }
+
+    // ---- the whole team's leads, for an administrator ----
+
+    /** One view in one order, as far as it has been read. Kept while the person looks at other screens, until a refresh or five minutes. */
+    private static final class Team {
+        private static Team last;
+        final String key, view, sort; final List<JSONObject> rows = new ArrayList<>();
+        JSONObject counts; int total, next; boolean loading; String problem = ""; long readAt;
+        LinearLayout box; TextView line, badge;
+        private Team(String key) { this.key = key; view = LeadsView.view; sort = LeadsView.sort; }
+
+        static Team of(MainActivity a) {
+            String key = SecureConfig.prefs(a).getString("userId", "") + "|" + System.identityHashCode(a.workspace) + "|" + LeadsView.view + "|" + LeadsView.sort; // a refresh reads it again
+            boolean fresh = last != null && last.key.equals(key) && last.problem.isEmpty() && (last.loading || System.currentTimeMillis() - last.readAt < 300000);
+            if (!fresh) { Team before = last; last = new Team(key); if (before != null && before.key.startsWith(SecureConfig.prefs(a).getString("userId", "") + "|")) last.counts = before.counts; }
+            return last;
+        }
+
+        void show(MainActivity a, LinearLayout list, TextView count, TextView n) { box = list; line = count; badge = n; if (next == 0 && !loading && problem.isEmpty()) load(a); else paint(a); }
+
+        private void load(MainActivity a) {
+            loading = true; problem = ""; paint(a);
+            final int page = next;
+            new Thread(() -> {
+                JSONObject r = null; String why = "";
+                int tz = java.time.ZoneId.systemDefault().getRules().getOffset(java.time.Instant.now()).getTotalSeconds() / 60;
+                try { r = SyncEngine.requestApi(a, "/v1/all-leads/" + tz + "/" + android.net.Uri.encode(view) + "/" + sort + "/" + page, "GET", null); }
+                catch (Exception e) { why = e instanceof SyncEngine.HttpError && ((SyncEngine.HttpError) e).code == 403 ? "Only an administrator sees everyone's leads." : "Could not read the team's leads. Check the internet and try again."; }
+                final JSONObject got = r; final String bad = why;
+                a.runOnUiThread(() -> {
+                    loading = false; problem = bad;
+                    if (got != null) {
+                        counts = got.optJSONObject("counts"); total = got.optInt("total"); next = page + 1; if (page == 0) readAt = System.currentTimeMillis();
+                        Set<String> have = new HashSet<>(); for (JSONObject l : rows) have.add(l.optString("id"));
+                        JSONArray more = got.optJSONArray("leads");
+                        for (int i = 0; more != null && i < more.length(); i++) { JSONObject l = more.optJSONObject(i); if (l != null && have.add(l.optString("id"))) rows.add(l); }
+                        pageSize = Math.max(1, got.optInt("pageSize", 50));
+                    }
+                    if (last == this) paint(a);
+                });
+            }).start();
+        }
+        private int pageSize = 50;
+
+        private void paint(MainActivity a) {
+            if (box == null) return;
+            box.removeAllViews();
+            if (counts != null) badge.setText(num(counts.optInt(view)));
+            line.setText(next == 0 ? "" : num(total) + (total == 1 ? " lead" : " leads") + (rows.size() < total ? " · showing " + num(rows.size()) : ""));
+            if (next > 0 && rows.isEmpty()) crmNote(a, box, "No leads here yet.");
+            LinearLayout g = rows.isEmpty() ? null : Ui.group(a, box);
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < rows.size(); i++) {
+                JSONObject l = rows.get(i);
+                if (i > 0) Ui.hairline(a, g, 72);
+                String number = MainActivity.prettyNumber(l.optString("phone")), name = l.optString("name").isEmpty() ? number : l.optString("name");
+                long due = l.optLong("due", 0); boolean late = due > 0 && due < now;
+                String who = l.optString("ownerName").isEmpty() ? "No owner" : l.optString("ownerName");
+                String sub = a.joined(who, late ? "Follow-up late since " + (Ui.dayLabel(due).equals("Today") ? Ui.clock(due) : Ui.dayLabel(due).toLowerCase(Locale.ROOT)) : a.joined(l.optString("company"), l.optString("city")));
+                LinearLayout row = Ui.row(a, g, Ui.avatar(a, name, true, 44), name, sub, MainActivity.INK, late ? MainActivity.RED : MainActivity.MUTED);
+                String status = l.optString("status", "New"); int[] sc = Ui.stageColours(status);
+                TextView chip = Ui.chip(a, status, sc[0], sc[1]); LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2); cp.setMargins(0, a.dp(5), 0, 0);
+                ((LinearLayout) row.getChildAt(1)).addView(chip, cp);
+                row.addView(Ui.callButton(a, l.optString("phone"), name));
+                row.setFocusable(true); row.setContentDescription("Open lead " + name + ", " + sub + ", " + status);
+                row.setOnClickListener(v -> LeadScreen.open(a, l.optString("id"), l));
+            }
+            if (loading) crmNote(a, box, "Reading the team's leads…");
+            else if (!problem.isEmpty()) { crmNote(a, box, problem); more(a, "Try again"); }
+            else if (next * pageSize < total) more(a, "Show more  ·  " + num(total - rows.size()) + " left");
+        }
+
+        private void more(MainActivity a, String label) {
+            TextView t = Ui.pill(a, label, false, MainActivity.ACCENT, () -> { if (!loading) load(a); });
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, a.dp(48)); mp.setMargins(0, a.dp(8), 0, 0); box.addView(t, mp);
+        }
     }
 
     // ---- the rest of the CRM ----
