@@ -39,6 +39,7 @@ import { PIPELINE } from "./pipeline.mjs";
 import { PRODUCT_INTERESTS, createMcpAnalytics } from "./mcp-analytics.mjs";
 import { createUserAuth } from "./user-auth.mjs";
 import { scopedState, visibleTo, othersLeads } from "./user-scope.mjs";
+import { findLeads } from "./lead-find.mjs";
 import { lookupPhone, extensionOrigins } from "./extension-lookup.mjs";
 import { createClickToCall } from "./click-to-call.mjs";
 import { bridgeConfig, createAutomationBridge } from "./automation-bridge.mjs";
@@ -888,6 +889,16 @@ const mobileServer = http.createServer(async (req, res) => {
       if (!identity) bad("Shared user login required", 401);
       const admin = identity.user.role === "admin" || ["owner", "admin"].includes(workspaceAccess.profile(identity.user.id).role);
       reply(200, callerCard({ db, get, users: () => all("users"), isBlocked: (key) => numberBlocked(db, key), spokenOf: (id) => callAI.spokenOf(id) }, callerOf[1], { id: identity.user.id, admin }));
+      return;
+    }
+    // the phone's search over every lead, whatever its stage or owner (the words are in the path: the app sends no query strings)
+    const phoneFind = /^\/v1\/find\/([^/]{1,720})$/.exec(url.pathname);
+    if (phoneFind && req.method === "GET") {
+      if (!identity) bad("Shared user login required", 401);
+      let words = "";
+      try { words = decodeURIComponent(phoneFind[1]); } catch { bad("Invalid search"); }
+      const admin = identity.user.role === "admin" || ["owner", "admin"].includes(workspaceAccess.profile(identity.user.id).role);
+      reply(200, { leads: findLeads(all, words, { id: identity.user.id, admin }) });
       return;
     }
     // one lead as the web shows it (details, history including imported history, open follow-ups), for the phone's lead screen
