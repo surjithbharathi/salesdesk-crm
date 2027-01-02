@@ -132,7 +132,9 @@ final class LeadsView {
     }
 
     static void draw(MainActivity a) {
-        JSONArray all = a.rows("leads");
+        JSONArray onThisPhone = a.rows("leads");
+        // "My leads" is only what the administrator owns; the phone also holds the open leads nobody owns yet
+        JSONArray all = a.workspace.optBoolean("seesAllLeads") ? ownedBy(onThisPhone, SecureConfig.prefs(a).getString("userId", "")) : onThisPhone;
         Facts facts = new Facts(a);
         Test test = testOf(view, facts);
         boolean admin = a.workspace.optBoolean("seesAllLeads"), everyone = admin && team;
@@ -193,7 +195,7 @@ final class LeadsView {
         Runnable fill = () -> {
             if (t != null && a.search.isEmpty()) { asked++; crm.removeAllViews(); t.show(a, list, count, n); return; }
             if (t != null) t.box = null;
-            Set<String> onPhone = new HashSet<>(); count.setText(fill(a, list, all, test, onPhone)); findInCrm(a, crm, onPhone);
+            Set<String> onPhone = new HashSet<>(); count.setText(fill(a, list, a.search.isEmpty() ? all : onThisPhone, test, onPhone)); findInCrm(a, crm, onPhone);
         };
         fill.run();
         q.addTextChangedListener(new TextWatcher() {
@@ -208,6 +210,12 @@ final class LeadsView {
         fab.setPadding(a.dp(18), 0, a.dp(22), 0); fab.setTextSize(15); fab.setElevation(a.dp(6)); fab.setBackground(a.surface(MainActivity.ACCENT, 18));
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(-2, a.dp(56), Gravity.BOTTOM | Gravity.END); fp.setMargins(0, 0, a.dp(16), a.dp(16));
         a.overlay.addView(fab, fp);
+    }
+
+    private static JSONArray ownedBy(JSONArray leads, String me) {
+        JSONArray own = new JSONArray();
+        for (int i = 0; i < leads.length(); i++) { JSONObject l = leads.optJSONObject(i); if (l != null && me.equals(l.optString("owner"))) own.put(l); }
+        return own;
     }
 
     private static String sortLabel() { for (String[] s : SORTS) if (s[0].equals(sort)) return s[1]; return SORTS[0][1]; }
@@ -252,6 +260,8 @@ final class LeadsView {
                 default: return Long.compare(active.getOrDefault(y.optString("id"), cy), active.getOrDefault(x.optString("id"), cx));
             }
         });
+        // nothing on the phone, but the whole CRM is being searched: its answer below says what there is
+        if (shown.isEmpty() && searchesCrm(a.search)) return "";
         if (shown.isEmpty()) {
             TextView t = Ui.text(a, q.isEmpty() ? "No leads here yet." : "None of the leads on this phone match \"" + a.search + "\".", 14, false, MainActivity.MUTED);
             t.setPadding(a.dp(4), a.dp(20), a.dp(4), 0); list.addView(t); return "0 leads";
@@ -369,9 +379,8 @@ final class LeadsView {
     private static void findInCrm(MainActivity a, LinearLayout box, Set<String> onPhone) {
         final int ask = ++asked;
         box.removeAllViews();
-        final String words = a.search, digits = words.replaceAll("[^0-9]", "").replaceAll("^0+", "");
-        boolean number = words.matches("[0-9\\s+().-]+");
-        if (words.length() > 80 || (number ? digits.length() < 6 : words.length() < 3)) return;
+        final String words = a.search;
+        if (!searchesCrm(words)) return;
         final String key = SecureConfig.prefs(a).getString("userId", "") + "|" + words;
         if (key.equals(foundFor) && System.currentTimeMillis() - foundAt < 60000) { drawFound(a, box, found, onPhone); return; }
         crmNote(a, box, "Searching the whole CRM…");
@@ -391,6 +400,12 @@ final class LeadsView {
                 });
             }).start();
         }, 400);
+    }
+
+    /** Long enough to ask the CRM: 6 digits of a number, 3 letters of a name. */
+    private static boolean searchesCrm(String words) {
+        String digits = words.replaceAll("[^0-9]", "").replaceAll("^0+", "");
+        return words.length() <= 80 && (words.matches("[0-9\\s+().-]+") ? digits.length() >= 6 : words.length() >= 3);
     }
 
     private static void crmNote(MainActivity a, LinearLayout box, String s) {
@@ -418,7 +433,7 @@ final class LeadsView {
                 row.setOnClickListener(v -> LeadScreen.open(a, l.optString("id"), l));
             } else row.setContentDescription(name + ", " + sub + ", " + status);
         }
-        if (g == null) crmNote(a, box, onPhone.isEmpty() ? "No lead in the CRM matches either." : "No other lead in the CRM matches.");
+        if (g == null) crmNote(a, box, onPhone.isEmpty() ? "No lead in the CRM matches \"" + a.search + "\"." : "No other lead in the CRM matches.");
     }
 
     // each lead's oldest late follow-up
