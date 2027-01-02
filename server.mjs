@@ -40,6 +40,7 @@ import { PRODUCT_INTERESTS, createMcpAnalytics } from "./mcp-analytics.mjs";
 import { createUserAuth } from "./user-auth.mjs";
 import { scopedState, visibleTo, othersLeads } from "./user-scope.mjs";
 import { findLeads } from "./lead-find.mjs";
+import { leadLists, knownView, SORTS } from "./lead-lists.mjs";
 import { lookupPhone, extensionOrigins } from "./extension-lookup.mjs";
 import { createClickToCall } from "./click-to-call.mjs";
 import { bridgeConfig, createAutomationBridge } from "./automation-bridge.mjs";
@@ -787,6 +788,7 @@ function loginDevice(identity) {
 const appUpdate = createAppUpdate(process.env.APP_UPDATE_DIR || fileURLToPath(new URL("./data/app-update/", import.meta.url)));
 // Separate device-only listener: never proxies the unauthenticated web/admin app.
 const mobilePort = Number(process.env.MOBILE_PORT || port + 1);
+const phoneLists = { key: "", page: null }; // the last administrator's lead lists, see /v1/all-leads
 const mobileServer = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -898,7 +900,22 @@ const mobileServer = http.createServer(async (req, res) => {
       let words = "";
       try { words = decodeURIComponent(phoneFind[1]); } catch { bad("Invalid search"); }
       const admin = identity.user.role === "admin" || ["owner", "admin"].includes(workspaceAccess.profile(identity.user.id).role);
-      reply(200, { leads: findLeads(all, words, { id: identity.user.id, admin }) });
+      reply(200, { leads: findLeads(linkedState, words, { id: identity.user.id, admin }) });
+      return;
+    }
+    // every lead of the team, for those who see every lead on the web too (the same rule): one view, one order, one page
+    const phoneAll = /^\/v1\/all-leads\/(-?\d{1,4})\/([^/]{1,80})\/([a-z]{4,6})\/(\d{1,4})$/.exec(url.pathname);
+    if (phoneAll && req.method === "GET") {
+      if (!identity) bad("Shared user login required", 401);
+      if (identity.user.role !== "admin") bad("Only an administrator sees everyone's leads", 403);
+      let view = "";
+      try { view = decodeURIComponent(phoneAll[2]); } catch { bad("Unknown view"); }
+      const tz = Number(phoneAll[1]), sort = phoneAll[3];
+      if (!knownView(view) || !SORTS.includes(sort) || Math.abs(tz) > 840) bad("Unknown view");
+      // reading the whole CRM takes a moment: kept until a record changes, and for a minute at most (what is due moves on)
+      const key = [identity.user.id, tz, changeSeq(), userLinks().size, Math.floor(Date.now() / 60000)].join("|");
+      if (phoneLists.key !== key) Object.assign(phoneLists, { key, page: leadLists(linkedState, identity.user.id, tz) });
+      reply(200, phoneLists.page(view, sort, Number(phoneAll[4])));
       return;
     }
     // one lead as the web shows it (details, history including imported history, open follow-ups), for the phone's lead screen
@@ -940,7 +957,7 @@ const mobileServer = http.createServer(async (req, res) => {
       const started = Date.now();
       let aiTaskList = [];
       try { aiTaskList = aiTasks.list(identity.user.id).items.slice(0, 60); } catch (e) { console.error("AI tasks for the phone: " + e.message); }
-      const fit = fitPhoneWorkspace(permittedState(scopedState(linkedState, identity.user.id), identity.user.id), { user: identity.user, company: identity.company, aiTasks: aiTaskList });
+      const fit = fitPhoneWorkspace(permittedState(scopedState(linkedState, identity.user.id), identity.user.id), { user: identity.user, company: identity.company, aiTasks: aiTaskList, seesAllLeads: identity.user.role === "admin" });
       console.log(JSON.stringify({ event: "phone_workspace", user: identity.user.id, bytes: fit.bytes, step: fit.step, ms: Date.now() - started }));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(fit.text);

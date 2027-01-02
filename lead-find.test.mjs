@@ -79,5 +79,14 @@ test("the phone app's search route finds a colleague's closed lead for a signed-
   assert.equal((await call(device, "/v1/find/9000077777", "GET", undefined, asBoss)).data.leads[0].canOpen, true);
   assert.equal((await call(device, "/v1/leads/" + lead.data.id, "GET", undefined, asBoss)).status, 200);
   assert.equal((await call(device, "/v1/find/9000077777")).status, 401);
+  // the administrator's phone can list everyone's leads; a member's cannot
+  assert.equal((await call(device, "/v1/workspace", "GET", undefined, asBoss)).data.seesAllLeads, true);
+  assert.equal((await call(device, "/v1/workspace", "GET", undefined, asMember)).data.seesAllLeads, false);
+  const won = await call(device, "/v1/all-leads/330/" + encodeURIComponent("st:Won") + "/newest/0", "GET", undefined, asBoss);
+  assert.equal(won.status, 200);
+  assert.ok(won.data.leads.some((l) => l.id === lead.data.id && l.ownerName === boss.name));
+  assert.equal((await call(device, "/v1/all-leads/330/all/newest/0", "GET", undefined, asMember)).status, 403);
+  assert.equal((await call(device, "/v1/all-leads/330/all/newest/0")).status, 401);
+  assert.equal((await call(device, "/v1/all-leads/330/constructor/newest/0", "GET", undefined, asBoss)).status, 400);
   assert.equal((await call(device, "/v1/find/%E0%A4%A", "GET", undefined, asMember)).status, 400);
 });
