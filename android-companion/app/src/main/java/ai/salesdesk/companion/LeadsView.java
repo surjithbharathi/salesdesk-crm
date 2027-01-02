@@ -15,6 +15,8 @@ import org.json.*;
  * Today, Never Picked, Need Discussion, Interested, Is Customer, Follow-up Due, Unassigned, every pipeline stage and a few
  * other lists, each with its count), then one white list where every lead shows its initials, company and place (or a late
  * follow-up in red), its stage and a call button. "New lead" floats at the bottom.
+ * A search looks through every lead on the phone, whatever view is chosen, and then through the whole CRM: the phone keeps
+ * only the person's own working leads, so a colleague's lead or one closed long ago is found on the server.
  */
 final class LeadsView {
     static String view = "active", sort = "active";
@@ -170,7 +172,9 @@ final class LeadsView {
         LinearLayout list = a.column();
         a.content.addView(list, new LinearLayout.LayoutParams(-1, -2));
         a.content.setPadding(a.content.getPaddingLeft(), a.content.getPaddingTop(), a.content.getPaddingRight(), a.dp(96));
-        Runnable fill = () -> count.setText(fill(a, list, all, test));
+        LinearLayout crm = a.column();
+        a.content.addView(crm, new LinearLayout.LayoutParams(-1, -2));
+        Runnable fill = () -> { Set<String> onPhone = new HashSet<>(); count.setText(fill(a, list, all, test, onPhone)); findInCrm(a, crm, onPhone); };
         fill.run();
         q.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int af) {}
@@ -199,20 +203,21 @@ final class LeadsView {
     }
 
     /** Fills the list and returns the count line. */
-    private static String fill(MainActivity a, LinearLayout list, JSONArray all, Test test) {
+    private static String fill(MainActivity a, LinearLayout list, JSONArray all, Test test, Set<String> onPhone) {
         list.removeAllViews();
-        String q = a.search.toLowerCase(Locale.ROOT), digits = a.search.replaceAll("[^0-9]", "");
+        String q = a.search.toLowerCase(Locale.ROOT), digits = a.search.replaceAll("[^0-9]", "").replaceAll("^0+", "");
         Map<String, Long> late = lateByLead(a);
         List<JSONObject> shown = new ArrayList<>();
         for (int i = 0; i < all.length(); i++) {
             JSONObject l = all.optJSONObject(i); if (l == null) continue;
-            if (!test.ok(l)) continue;
+            // a search is for a lead, not for a view: a Won lead is found while "All Active" is chosen
+            if (q.isEmpty() && !test.ok(l)) continue;
             if (!q.isEmpty()) {
                 String hay = (l.optString("name") + " " + l.optString("company") + " " + l.optString("city") + " " + l.optString("state")).toLowerCase(Locale.ROOT);
                 boolean num = digits.length() >= 3 && l.optString("phone").replaceAll("[^0-9]", "").contains(digits);
                 if (!hay.contains(q) && !num) continue;
             }
-            shown.add(l);
+            shown.add(l); onPhone.add(l.optString("id"));
         }
         // late follow-ups first, then the chosen order
         Map<String, Long> active = sort.equals("active") ? a.lastActive() : Collections.emptyMap();
@@ -228,7 +233,7 @@ final class LeadsView {
             }
         });
         if (shown.isEmpty()) {
-            TextView t = Ui.text(a, q.isEmpty() ? "No leads here yet." : "No lead matches \"" + a.search + "\". Try a name, number or city.", 14, false, MainActivity.MUTED);
+            TextView t = Ui.text(a, q.isEmpty() ? "No leads here yet." : "None of the leads on this phone match \"" + a.search + "\".", 14, false, MainActivity.MUTED);
             t.setPadding(a.dp(4), a.dp(20), a.dp(4), 0); list.addView(t); return "0 leads";
         }
         LinearLayout g = Ui.group(a, list);
@@ -252,7 +257,71 @@ final class LeadsView {
             TextView more = Ui.pill(a, "Show " + Math.min(PAGE, left) + " more  ·  " + left + " left", false, MainActivity.ACCENT, () -> { limit += PAGE; a.render(); });
             LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(-1, a.dp(48)); mp.setMargins(0, a.dp(4), 0, 0); list.addView(more, mp);
         }
-        return shown.size() + (shown.size() == 1 ? " lead" : " leads") + (left > 0 ? " · showing " + limit : "");
+        return shown.size() + (shown.size() == 1 ? " lead" : " leads") + (q.isEmpty() ? "" : " in all views") + (left > 0 ? " · showing " + limit : "");
+    }
+
+    // ---- the rest of the CRM ----
+
+    private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static int asked;
+    private static String foundFor = "";
+    private static JSONArray found = new JSONArray();
+    private static long foundAt;
+
+    /** Asks the CRM for leads that match and are not on this phone; waits until the typing pauses, and drops late answers. */
+    private static void findInCrm(MainActivity a, LinearLayout box, Set<String> onPhone) {
+        final int ask = ++asked;
+        box.removeAllViews();
+        final String words = a.search, digits = words.replaceAll("[^0-9]", "").replaceAll("^0+", "");
+        boolean number = words.matches("[0-9\\s+().-]+");
+        if (words.length() > 80 || (number ? digits.length() < 6 : words.length() < 3)) return;
+        final String key = SecureConfig.prefs(a).getString("userId", "") + "|" + words;
+        if (key.equals(foundFor) && System.currentTimeMillis() - foundAt < 60000) { drawFound(a, box, found, onPhone); return; }
+        crmNote(a, box, "Searching the whole CRM…");
+        MAIN.postDelayed(() -> {
+            if (ask != asked) return;
+            new Thread(() -> {
+                JSONArray r = null; String problem = "";
+                try { r = SyncEngine.requestApi(a, "/v1/find/" + android.net.Uri.encode(words), "GET", null).getJSONArray("leads"); }
+                catch (Exception e) { problem = e instanceof SyncEngine.HttpError && ((SyncEngine.HttpError) e).code == 404 ? "This CRM cannot search other people's leads from the phone yet." : "Could not search the rest of the CRM. Check the internet and try again."; }
+                final JSONArray got = r; final String why = problem;
+                a.runOnUiThread(() -> {
+                    if (ask != asked) return;
+                    box.removeAllViews();
+                    if (got == null) { crmNote(a, box, why); return; }
+                    foundFor = key; found = got; foundAt = System.currentTimeMillis();
+                    drawFound(a, box, got, onPhone);
+                });
+            }).start();
+        }, 400);
+    }
+
+    private static void crmNote(MainActivity a, LinearLayout box, String s) {
+        TextView t = Ui.text(a, s, 14, false, MainActivity.MUTED); t.setPadding(a.dp(4), a.dp(12), a.dp(4), 0); box.addView(t);
+    }
+
+    /** The CRM's matches: who has each lead and its stage. One the person may not open only says whose it is. */
+    private static void drawFound(MainActivity a, LinearLayout box, JSONArray leads, Set<String> onPhone) {
+        LinearLayout g = null;
+        for (int i = 0; i < leads.length(); i++) {
+            JSONObject l = leads.optJSONObject(i); if (l == null || onPhone.contains(l.optString("id"))) continue;
+            if (g == null) { Ui.heading(a, box, "Elsewhere in the CRM", "", MainActivity.MUTED); g = Ui.group(a, box); } else Ui.hairline(a, g, 72);
+            boolean open = l.optBoolean("canOpen");
+            String number = MainActivity.prettyNumber(l.optString("phone")), name = l.optString("name").isEmpty() ? number : l.optString("name");
+            String who = l.optBoolean("mine") ? "Your lead" : l.optString("owner").isEmpty() ? "No owner" : "With " + l.optString("owner");
+            String sub = a.joined(who, a.joined(l.optString("city"), l.optBoolean("archived") ? "Archived" : open ? "" : "View only"));
+            LinearLayout row = Ui.row(a, g, Ui.avatar(a, name, true, 44), name, name.equals(number) ? sub : number + "\n" + sub, MainActivity.INK, MainActivity.MUTED);
+            String status = l.optString("stage", "New"); int[] sc = Ui.stageColours(status);
+            TextView chip = Ui.chip(a, status, sc[0], sc[1]); LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2); cp.setMargins(0, a.dp(5), 0, 0);
+            ((LinearLayout) row.getChildAt(1)).addView(chip, cp);
+            row.setFocusable(true);
+            if (open) {
+                row.addView(Ui.callButton(a, l.optString("phone"), name));
+                row.setContentDescription("Open lead " + name + ", " + sub + ", " + status);
+                row.setOnClickListener(v -> LeadScreen.open(a, l.optString("id"), l));
+            } else row.setContentDescription(name + ", " + sub + ", " + status);
+        }
+        if (g == null) crmNote(a, box, onPhone.isEmpty() ? "No lead in the CRM matches either." : "No other lead in the CRM matches.");
     }
 
     // each lead's oldest late follow-up
